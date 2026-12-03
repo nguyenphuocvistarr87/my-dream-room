@@ -1,6 +1,6 @@
 // js/itemManager.js
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader }from 'three/addons/loaders/GLTFLoader.js';
 import { GRID_CONFIG, ROOM_SIZE, WALL_HEIGHT_WORLD } from './gridSystem.js';
 import { SHOP_CATALOG, onRemoteShopUpdated } from './gameStore.js';
 

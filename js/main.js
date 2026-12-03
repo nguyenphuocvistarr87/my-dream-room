@@ -327,7 +327,7 @@ async function loadFriendsDataFromCloud() {
 
 async function searchPlayersToAdd(keyword) {
   const myUid = getMyAuthUid();
-  const q = String(keyword || '').trim();
+  const q = String(keyword || '').trim().replace(/[%_,()]/g, '');
   if (!myUid || !q) {
     searchFriendResults = [];
     renderFriendsList();
@@ -335,25 +335,21 @@ async function searchPlayersToAdd(keyword) {
   }
 
   try {
-    const { data, error } = await supabase
+    const byCharName = await supabase
       .from('profiles')
       .select('id, username, character_name, character_data')
-      .or(`character_name.ilike.%${q}%,username.ilike.%${q}%,character_data->>name.ilike.%${q}%`)
+      .ilike('character_name', `%${q}%`)
       .neq('id', myUid)
       .limit(10);
 
-    if (error) {
-      showBanner('Không thể tìm kiếm người chơi lúc này.', true);
-      return;
+    const byUsername = await supabase
+      .from('profiles')
+      .select('id, username, character_name, character_data')
+      .ilike('username', `%${q}\%`) .neq('id', myUid) .limit(10);  if (byCharName.error && byUsername.error) { console.error('Search friends error:', byCharName.error, byUsername.error); showBanner('Không thể tìm kiếm người chơi lúc này.', true); return; }  const merged = new Map(); [...(byCharName.data \vert{}\vert{} []), ...(byUsername.data \vert{}\vert{} [])].forEach((p) => { if (p?.id) merged.set(p.id, p); });  searchFriendResults = Array.from(merged.values()).map((p) => ({ id: p.id, charName: p.character_name \vert{}\vert{} p.character_data?.name \vert{}\vert{} p.username \vert{}\vert{} 'Người chơi', username: p.username \vert{}\vert{} '', }));  if (searchFriendResults.length === 0) { showBanner(`Không tìm thấy người chơi nào khớp "${q}".`);
     }
-
-    searchFriendResults = (data || []).map((p) => ({
-      id: p.id,
-      charName: p.character_name || p.character_data?.name || p.username || 'Người chơi',
-      username: p.username || '',
-    }));
     renderFriendsList();
-  } catch {
+  } catch (err) {
+    console.error('Search exception:', err);
     showBanner('Lỗi kết nối khi tìm bạn bè.', true);
   }
 }

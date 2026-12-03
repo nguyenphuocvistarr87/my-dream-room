@@ -1,3 +1,4 @@
+// js/main.js
 import * as THREE from 'three';
 import { createRoomScene } from './sceneSetup.js';
 import { createRoomItemManager } from './itemManager.js';
@@ -13,6 +14,10 @@ import {
   getCharacterPresetById,
   loadPlayerState,
   savePlayerState,
+  savePlayerStateCloud,
+  hydratePlayerStateFromCloud,
+  fetchRemoteShopCatalog,
+  onRemoteShopUpdated,
   resetPlayerState,
   hasAccountHouse,
 } from './gameStore.js';
@@ -156,10 +161,14 @@ const btnItemCancel = document.getElementById('btn-item-cancel');
 let currentSession = null;
 let playerState = loadPlayerState(rooms[0]?.id || 'spring', null);
 let authMode = 'login'; // 'login' | 'register'
+let isSubmittingAuth = false;
 
-function persistState() {
+function persistState(syncCloud = true) {
   if (!currentSession) return;
   savePlayerState(playerState, currentSession.accountId);
+  if (syncCloud) {
+    savePlayerStateCloud(playerState, currentSession.accountId).catch(() => {});
+  }
 }
 
 // Trạng thái điều khiển
@@ -365,7 +374,7 @@ itemManager.onChange(() => {
   sharedDecorGroup.add(chibi.group);
   chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
   chibi.ensureNotStuck();
-  persistState();
+  persistState(true);
   syncPlacementBar();
   if (!wardrobeDrawerEl.classList.contains('is-hidden')) {
     renderWardrobePage();
@@ -386,10 +395,10 @@ const dotButtons = rooms.map((room, idx) => {
   return dot;
 });
 
-function syncWalletUI() {
+function syncWalletUI(syncCloud = true) {
   document.getElementById('val-diamonds').textContent = playerState.wallet.diamonds;
   document.getElementById('val-crystals').textContent = playerState.wallet.crystals;
-  persistState();
+  persistState(syncCloud);
 }
 
 function showBanner(msg, isError = false) {
@@ -417,7 +426,7 @@ function spendCurrency(currency, price) {
   if (!canAfford(currency, price)) return false;
   if (currency === 'diamonds') playerState.wallet.diamonds -= price;
   else playerState.wallet.crystals -= price;
-  syncWalletUI();
+  syncWalletUI(true);
   return true;
 }
 
@@ -514,7 +523,6 @@ function openAuthScreen() {
   itemManager.syncFromPlacedList([]);
   itemManager.setEditMode(false);
 
-  // Hiện nền phòng Mùa Xuân sáng đẹp mờ ảo phía sau thẻ Đăng nhập
   setActiveIndex(0);
   enterRoom();
   setActiveRoomWallColor('#fff5f8');
@@ -539,12 +547,12 @@ function openAuthScreen() {
   updatePasswordRuleHints('');
 }
 
-// Sau khi đăng nhập / đăng ký thành công -> phân luồng tự động
-function handleAuthenticatedSession(session, isNewlyRegistered = false) {
+// Sau khi đăng nhập / đăng ký thành công -> đồng bộ Cloud & phân luồng tự động
+async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
   currentSession = session;
-  playerState = loadPlayerState(rooms[0]?.id || 'spring', session.accountId);
+  const fallbackRoomId = rooms[0]?.id || 'spring';
+  playerState = await hydratePlayerStateFromCloud(fallbackRoomId, session.accountId);
 
-  // Đồng bộ biến tạm cho bước tạo nhân vật nếu cần
   draftGender = playerState.character.gender || 'female';
   draftCharName = playerState.character.name || '';
   const presetList = CHIBI_CHARACTER_PRESETS[draftGender] || CHIBI_CHARACTER_PRESETS.female;
@@ -556,9 +564,8 @@ function handleAuthenticatedSession(session, isNewlyRegistered = false) {
   hudTopEl.classList.remove('is-hidden');
   roomTitleBoxEl.classList.remove('is-hidden');
 
-  syncWalletUI();
+  syncWalletUI(false);
 
-  // Người chơi đã có nhân vật & nhà -> vào thẳng nhà; người mới -> vào nơi chọn nhân vật
   if (playerState.character.isCreated && playerState.roomLock.isLockedForever) {
     const activeIdx = rooms.findIndex((r) => r.id === playerState.roomLock.activeThemeId);
     if (activeIdx >= 0) setActiveIndex(activeIdx);
@@ -596,9 +603,15 @@ function openGoogleModal() {
           ${hasHouse ? '🏠 Đã có nhà' : '✨ Tạo nhân vật'}
         </span>
       `;
-      btn.addEventListener('click', () => {
-        const res = loginOrRegisterGoogle({ email: acc.email, displayName: acc.displayName });
-        if (res.ok) handleAuthenticatedSession(res.session, res.isNew);
+      btn.addEventListener('click', async () => {
+        if (isSubmittingAuth) return;
+        isSubmittingAuth = true;
+        try {
+          const res = await loginOrRegisterGoogle({ email: acc.email, displayName: acc.displayName });
+          if (res.ok) await handleAuthenticatedSession(res.session, res.isNew);
+        } finally {
+          isSubmittingAuth = false;
+        }
       });
       googleSavedListEl.appendChild(btn);
     });
@@ -766,7 +779,7 @@ function purchaseAndUseShopItem(item) {
       return;
     }
     playerState.room.inventory.push(item.id);
-    persistState();
+    persistState(true);
   }
 
   if (activeShopCat === 'wall') {
@@ -774,7 +787,7 @@ function purchaseAndUseShopItem(item) {
     previewShopItemId = null;
     playerState.room.wallColor = item.hex;
     setActiveRoomWallColor(item.hex);
-    persistState();
+    persistState(true);
     showBanner(`${alreadyOwned ? 'Đã áp dụng' : 'Đã mua'} màu tường: ${item.name}`);
     renderShopPage();
   } else if (activeShopCat === 'tile') {
@@ -782,7 +795,7 @@ function purchaseAndUseShopItem(item) {
     previewShopItemId = null;
     playerState.room.tileColor = item.hex;
     setActiveRoomTileColor(item.hex);
-    persistState();
+    persistState(true);
     showBanner(`${alreadyOwned ? 'Đã áp dụng' : 'Đã mua'} mẫu gạch: ${item.name}`);
     renderShopPage();
   } else {
@@ -811,13 +824,14 @@ function renderShopPage() {
     card.tabIndex = 0;
     card.className = `item-card${owned ? ' is-owned' : ''}${isPreviewing ? ' is-previewing' : ''}`;
 
+    const hasGlb = Boolean(item.modelUrl || item.model_url);
     const visual = item.hex
       ? `<span class="swatch-color" style="background:${item.hex}"></span>`
-      : `<span class="item-icon-badge">✦</span>`;
+      : `<span class="item-icon-badge">${hasGlb ? '3D' : '✦'}</span>`;
 
     const subTag = item.supportTargets
       ? `<span style="font-size:9px;color:#76648c;">Đặt: ${item.supportTargets.join('/')}</span>`
-      : `<span style="font-size:9px;color:#7c5dfa;">${isPreviewing ? '👀 Đang xem thử' : '👆 Nhấp xem thử'}</span>`;
+      : `<span style="font-size:9px;color:#7c5dfa;">${isPreviewing ? '👀 Đang xem thử' : hasGlb ? '📦 Model 3D .glb' : '👆 Nhấp xem thử'}</span>`;
 
     const btnText = owned
       ? (activeShopCat === 'wall' || activeShopCat === 'tile' ? 'Áp dụng' : 'Lấy đặt')
@@ -953,13 +967,13 @@ function renderWardrobePage() {
       if (item.category === 'wall') {
         playerState.room.wallColor = item.hex;
         setActiveRoomWallColor(item.hex);
-        persistState();
+        persistState(true);
         renderWardrobePage();
         showBanner(`Đã đổi màu tường từ Tủ đồ: ${item.name}`);
       } else if (item.category === 'tile') {
         playerState.room.tileColor = item.hex;
         setActiveRoomTileColor(item.hex);
-        persistState();
+        persistState(true);
         renderWardrobePage();
         showBanner(`Đã đổi mẫu gạch từ Tủ đồ: ${item.name}`);
       } else {
@@ -997,7 +1011,7 @@ function renderTasks() {
     playerState.tasks.invitedFriendsCount += 1;
     const invTask = playerState.tasks.daily.find((t) => t.id === 'invite_friend');
     if (invTask) invTask.ready = true;
-    persistState();
+    persistState(true);
     renderTasks();
     showBanner('Đã ghi nhận 1 người bạn dùng mã mời!');
   });
@@ -1019,7 +1033,7 @@ function renderTasks() {
       if (task.claimed) return;
       task.claimed = true;
       playerState.wallet.diamonds += task.rewardDiamonds;
-      syncWalletUI();
+      syncWalletUI(true);
       renderTasks();
       showBanner(`Nhận thành công +${task.rewardDiamonds} Kim cương!`);
     });
@@ -1106,7 +1120,7 @@ function renderThemesList() {
           return;
         }
         playerState.roomLock.unlockedThemes.push(roomObj.id);
-        persistState();
+        persistState(true);
         showBanner(`Đã mở khóa ${roomObj.roomName}!`);
       } else {
         showBanner(`Đã đổi sang ${roomObj.roomName}!`);
@@ -1155,7 +1169,7 @@ function openRoomWithTheme(themeObj) {
       playerState.roomLock.unlockedThemes.push(themeObj.id);
     }
   }
-  persistState();
+  persistState(true);
 
   enterRoom();
   setActiveRoomWallColor(playerState.room.wallColor);
@@ -1262,7 +1276,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (activeEditDrawer || itemManager.isPlacing()) return;
 
   const movedDist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
-  if (movedDist > 8) return;
+  if (movedDist > 10) return;
 
   if (visitingFriend && visitingFriend.isLocked) {
     showBanner('🔒 Nhà bạn đang khóa cửa, không thể đi vào bên trong!', true);
@@ -1302,38 +1316,50 @@ document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
   });
 });
 
-authLoginFormEl.addEventListener('submit', (e) => {
+authLoginFormEl.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (isSubmittingAuth) return;
+  isSubmittingAuth = true;
   showAuthError('');
-  const res = loginLocalAccount({
-    username: loginUsernameEl.value,
-    password: loginPasswordEl.value,
-  });
-  if (!res.ok) {
-    showAuthError(res.error);
-    return;
+  try {
+    const res = await loginLocalAccount({
+      username: loginUsernameEl.value,
+      password: loginPasswordEl.value,
+    });
+    if (!res.ok) {
+      showAuthError(res.error);
+      return;
+    }
+    loginPasswordEl.value = '';
+    await handleAuthenticatedSession(res.session, false);
+  } finally {
+    isSubmittingAuth = false;
   }
-  loginPasswordEl.value = '';
-  handleAuthenticatedSession(res.session, false);
 });
 
-authRegisterFormEl.addEventListener('submit', (e) => {
+authRegisterFormEl.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (isSubmittingAuth) return;
+  isSubmittingAuth = true;
   showAuthError('');
-  const res = registerLocalAccount({
-    username: regUsernameEl.value,
-    password: regPasswordEl.value,
-    confirmPassword: regConfirmEl.value,
-  });
-  if (!res.ok) {
-    showAuthError(res.error);
-    return;
+  try {
+    const res = await registerLocalAccount({
+      username: regUsernameEl.value,
+      password: regPasswordEl.value,
+      confirmPassword: regConfirmEl.value,
+    });
+    if (!res.ok) {
+      showAuthError(res.error);
+      return;
+    }
+    regUsernameEl.value = '';
+    regPasswordEl.value = '';
+    regConfirmEl.value = '';
+    updatePasswordRuleHints('');
+    await handleAuthenticatedSession(res.session, true);
+  } finally {
+    isSubmittingAuth = false;
   }
-  regUsernameEl.value = '';
-  regPasswordEl.value = '';
-  regConfirmEl.value = '';
-  updatePasswordRuleHints('');
-  handleAuthenticatedSession(res.session, true);
 });
 
 btnGoogleAuth.addEventListener('click', openGoogleModal);
@@ -1341,19 +1367,25 @@ btnCloseGoogleModal.addEventListener('click', () => {
   googleModalEl.classList.add('is-hidden');
 });
 
-googleEmailFormEl.addEventListener('submit', (e) => {
+googleEmailFormEl.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const res = loginOrRegisterGoogle({ email: googleEmailInputEl.value });
-  if (!res.ok) {
-    showAuthError(res.error);
-    googleModalEl.classList.add('is-hidden');
-    return;
+  if (isSubmittingAuth) return;
+  isSubmittingAuth = true;
+  try {
+    const res = await loginOrRegisterGoogle({ email: googleEmailInputEl.value });
+    if (!res.ok) {
+      showAuthError(res.error);
+      googleModalEl.classList.add('is-hidden');
+      return;
+    }
+    await handleAuthenticatedSession(res.session, res.isNew);
+  } finally {
+    isSubmittingAuth = false;
   }
-  handleAuthenticatedSession(res.session, res.isNew);
 });
 
-btnLogout.addEventListener('click', () => {
-  logoutSession();
+btnLogout.addEventListener('click', async () => {
+  await logoutSession();
   currentSession = null;
   openAuthScreen();
 });
@@ -1416,7 +1448,7 @@ btnConfirmCharacter.addEventListener('click', () => {
     presetId: chosenPreset.id,
     name: finalName,
   };
-  persistState();
+  persistState(true);
 
   openRoomSelectionStep();
 });
@@ -1448,7 +1480,7 @@ btnItemConfirm.addEventListener('click', () => {
         return;
       }
       playerState.room.inventory.push(def.id);
-      persistState();
+      persistState(true);
     }
     const placed = itemManager.confirmPlacement();
     if (placed) showBanner(`Đã mua và đặt "${def.name}" vào phòng!`);
@@ -1474,11 +1506,11 @@ btnItemCancel.addEventListener('click', () => {
 btnToggleLock.addEventListener('click', () => {
   playerState.room.isDoorLocked = !playerState.room.isDoorLocked;
   setActiveRoomLocked(playerState.room.isDoorLocked);
-  persistState();
+  persistState(true);
   syncLockButton();
 });
 
-btnOpenShop.addEventListener('click', () => {
+btnOpenShop.addEventListener('click', async () => {
   const opening = shopDrawerEl.classList.contains('is-hidden');
   closeAllDrawers();
   if (opening) {
@@ -1489,6 +1521,12 @@ btnOpenShop.addEventListener('click', () => {
     renderShopPage();
     shopDrawerEl.classList.remove('is-hidden');
     syncPlacementBar();
+
+    // Kéo danh mục & model .glb mới nhất từ Supabase
+    await fetchRemoteShopCatalog();
+    if (!shopDrawerEl.classList.contains('is-hidden')) {
+      renderShopPage();
+    }
   }
 });
 
@@ -1585,13 +1623,24 @@ btnOpenThemes.addEventListener('click', () => {
   }
 });
 
-btnResetAccount.addEventListener('click', () => {
+btnResetAccount.addEventListener('click', async () => {
   if (!currentSession) return;
   resetPlayerState(currentSession.accountId);
-  handleAuthenticatedSession(currentSession, false);
+  await handleAuthenticatedSession(currentSession, false);
+});
+
+onRemoteShopUpdated(() => {
+  if (!shopDrawerEl.classList.contains('is-hidden')) {
+    renderShopPage();
+  }
+  if (!wardrobeDrawerEl.classList.contains('is-hidden')) {
+    renderWardrobePage();
+  }
 });
 
 // ===== KHỞI ĐỘNG ỨNG DỤNG =====
+fetchRemoteShopCatalog().catch(() => {});
+
 const existingSession = getCurrentSession();
 if (existingSession) {
   handleAuthenticatedSession(existingSession, false);

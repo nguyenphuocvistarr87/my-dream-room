@@ -148,9 +148,67 @@ function notifyRemoteShopListeners(items) {
   });
 }
 
+const VALID_GAME_CATEGORIES = new Set([
+  'wall',
+  'tile',
+  'window',
+  'table',
+  'chair',
+  'cabinet',
+  'bed',
+  'curtain',
+  'rug',
+  'decor',
+]);
+
+function resolveGameCategory(row = {}) {
+  const rawCat = String(row.category || '').trim().toLowerCase();
+  const rawSub = String(row.sub_category || row.subCategory || '').trim().toLowerCase();
+  const textHint = `${rawSub} ${String(row.id || '')} ${String(row.name || '')}`.toLowerCase();
+
+  if (VALID_GAME_CATEGORIES.has(rawCat)) {
+    return rawCat;
+  }
+
+  if (VALID_GAME_CATEGORIES.has(rawSub)) {
+    return rawSub;
+  }
+
+  if (rawSub === 'storage' || rawSub === 'wardrobe' || /\btu\b|tủ|kệ/.test(textHint)) {
+    return 'cabinet';
+  }
+  if (/\bban\b|bàn/.test(textHint)) {
+    return 'table';
+  }
+  if (/\bghe\b|ghế|sofa/.test(textHint)) {
+    return 'chair';
+  }
+  if (/\bgiuong\b|giường/.test(textHint)) {
+    return 'bed';
+  }
+  if (/cua_so|cửa sổ|window/.test(textHint)) {
+    return 'window';
+  }
+  if (/\brem\b|rèm|man_cua|màn cửa|curtain/.test(textHint)) {
+    return 'curtain';
+  }
+  if (/\btham\b|thảm|\brug\b/.test(textHint)) {
+    return 'rug';
+  }
+  if (/tuong|tường|\bwall\b/.test(textHint)) {
+    return 'wall';
+  }
+  if (/gach|gạch|\btile\b/.test(textHint)) {
+    return 'tile';
+  }
+
+  // Mặc định đưa vào nhóm Trang trí (decor) để luôn hiện ra trên Shop cho bạn test
+  return 'decor';
+}
+
 function normalizeRemoteItem(row) {
   if (!row || !row.id || row.is_active === false) return null;
-  const cat = row.category || 'decor';
+  const cat = resolveGameCategory(row);
   const normalizedCurrency = row.currency === 'crystal' ? 'crystals' : (row.currency || 'diamonds');
   const item = {
     id: String(row.id).trim(),
@@ -164,7 +222,9 @@ function normalizeRemoteItem(row) {
   };
 
   if (row.hex) item.hex = row.hex;
-  if (row.sub_category) item.subCategory = row.sub_category;
+  if (row.sub_category || row.subCategory) {
+    item.subCategory = row.sub_category || row.subCategory;
+  }
   if (row.mount) item.mount = row.mount;
   if (typeof row.surface_height === 'number') item.surfaceHeight = row.surface_height;
   if (Array.isArray(row.support_targets) && row.support_targets.length > 0) {

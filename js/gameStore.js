@@ -1,4 +1,8 @@
+// js/gameStore.js
+import { supabase, getCurrentProfile, syncGameStateToCloud } from './supabaseClient.js';
+
 const STORAGE_KEY = 'MY_DREAM_ROOM_STATE_V2';
+const REMOTE_SHOP_CACHE_KEY = 'MY_DREAM_ROOM_REMOTE_SHOP_V1';
 
 // 20 MÀU TƯỜNG
 export const WALL_PALETTE_20 = [
@@ -123,6 +127,136 @@ export const SHOP_CATALOG = {
     { id: 'dec_gift', name: 'Hộp Quà Hoàng Kim', subCategory: 'light_plush', supportTargets: ['table', 'bed', 'cabinet'], currency: 'crystals', price: 10 },
   ],
 };
+
+// Lưu bản gốc của SHOP_CATALOG để đối chiếu khi đồng bộ từ Supabase
+const BASE_SHOP_CATALOG = JSON.parse(JSON.stringify(SHOP_CATALOG));
+const remoteShopListeners = new Set();
+
+export function onRemoteShopUpdated(callback) {
+  if (typeof callback !== 'function') return () => {};
+  remoteShopListeners.add(callback);
+  return () => remoteShopListeners.delete(callback);
+}
+
+function notifyRemoteShopListeners(items) {
+  remoteShopListeners.forEach((cb) => {
+    try {
+      cb(items);
+    } catch {
+      // Bỏ qua lỗi listener
+    }
+  });
+}
+
+function normalizeRemoteItem(row) {
+  if (!row || !row.id || row.is_active === false) return null;
+  const cat = row.category || 'decor';
+  const normalizedCurrency = row.currency === 'crystal' ? 'crystals' : (row.currency || 'diamonds');
+  const item = {
+    id: String(row.id).trim(),
+    name: row.name || row.id,
+    category: cat,
+    currency: normalizedCurrency,
+    price: Number.isFinite(Number(row.price)) ? Number(row.price) : 0,
+    modelUrl: row.model_url || row.modelUrl || null,
+    interaction: row.interaction || { type: 'none' },
+    isRemote: true,
+  };
+
+  if (row.hex) item.hex = row.hex;
+  if (row.sub_category) item.subCategory = row.sub_category;
+  if (row.mount) item.mount = row.mount;
+  if (typeof row.surface_height === 'number') item.surfaceHeight = row.surface_height;
+  if (Array.isArray(row.support_targets) && row.support_targets.length > 0) {
+    item.supportTargets = row.support_targets;
+  }
+  return item;
+}
+
+export function applyRemoteShopRows(rows = []) {
+  // Khôi phục lại danh mục gốc trước khi áp dụng dữ liệu mới từ cloud
+  Object.keys(SHOP_CATALOG).forEach((k) => {
+    SHOP_CATALOG[k] = JSON.parse(JSON.stringify(BASE_SHOP_CATALOG[k] || []));
+  });
+
+  const validItems = [];
+  for (const row of rows) {
+    const normalized = normalizeRemoteItem(row);
+    if (!normalized) continue;
+    validItems.push(normalized);
+
+    if (normalized.category === 'wall') {
+      const idx = WALL_PALETTE_20.findIndex((w) => w.id === normalized.id);
+      if (idx >= 0) {
+        WALL_PALETTE_20[idx] = { ...WALL_PALETTE_20[idx], ...normalized };
+      } else {
+        WALL_PALETTE_20.push(normalized);
+      }
+      continue;
+    }
+
+    if (normalized.category === 'tile') {
+      const idx = TILE_PALETTE_20.findIndex((t) => t.id === normalized.id);
+      if (idx >= 0) {
+        TILE_PALETTE_20[idx] = { ...TILE_PALETTE_20[idx], ...normalized };
+      } else {
+        TILE_PALETTE_20.push(normalized);
+      }
+      continue;
+    }
+
+    if (!Array.isArray(SHOP_CATALOG[normalized.category])) {
+      SHOP_CATALOG[normalized.category] = [];
+    }
+    const catList = SHOP_CATALOG[normalized.category];
+    const existingIdx = catList.findIndex((it) => it.id === normalized.id);
+    if (existingIdx >= 0) {
+      catList[existingIdx] = { ...catList[existingIdx], ...normalized };
+    } else {
+      catList.push(normalized);
+    }
+  }
+
+  try {
+    localStorage.setItem(REMOTE_SHOP_CACHE_KEY, JSON.stringify(validItems));
+  } catch {
+    // Bỏ qua lỗi bộ nhớ
+  }
+
+  notifyRemoteShopListeners(validItems);
+  return validItems;
+}
+
+export function loadCachedRemoteShopRows() {
+  try {
+    const raw = localStorage.getItem(REMOTE_SHOP_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? applyRemoteShopRows(parsed) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchRemoteShopCatalog() {
+  try {
+    const { data, error } = await supabase
+      .from('shop_items')
+      .select('*')
+      .eq('is_active', true)
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      return loadCachedRemoteShopRows();
+    }
+    return applyRemoteShopRows(data || []);
+  } catch {
+    return loadCachedRemoteShopRows();
+  }
+}
+
+// Khởi tạo cache ngay khi tải module để vật phẩm cloud có sẵn sớm
+loadCachedRemoteShopRows();
 
 // 10 NHÂN VẬT NAM + 10 NHÂN VẬT NỮ (10 BIỂU CẢM GƯƠNG MẶT KHÁC NHAU, TÓC, QUẦN ÁO, GIÀY KHÁC NHAU)
 export const CHIBI_CHARACTER_PRESETS = {
@@ -446,7 +580,7 @@ export const CHIBI_CHARACTER_PRESETS = {
       bottomColor: '#d97706',
       shoeStyle: 'bow',
       shoeColor: '#b45309',
-      skinColor: '#ffe4d6',
+      skinColor: '#ffeadf',
       summary: 'Nơ vàng tóc nâu • Buồn rưng rưng • Váy caramel',
     },
   ],
@@ -501,24 +635,29 @@ function getAccountStorageKey(accountId) {
   return accountId ? `${STORAGE_KEY}_${accountId}` : STORAGE_KEY;
 }
 
+function mergeParsedState(base, parsed) {
+  return {
+    ...base,
+    ...parsed,
+    wallet: {
+      diamonds: typeof parsed.wallet?.diamonds === 'number' ? parsed.wallet.diamonds : base.wallet.diamonds,
+      crystals: typeof parsed.wallet?.crystals === 'number' ? parsed.wallet.crystals : base.wallet.crystals,
+    },
+    roomLock: { ...base.roomLock, ...(parsed.roomLock || {}) },
+    character: { ...base.character, ...(parsed.character || {}) },
+    tasks: { ...base.tasks, ...(parsed.tasks || {}) },
+    room: { ...base.room, ...(parsed.room || {}) },
+  };
+}
+
 export function loadPlayerState(fallbackRoomId = 'spring', accountId = null) {
   try {
     const key = getAccountStorageKey(accountId);
     const raw = localStorage.getItem(key);
-    if (!raw) return createDefaultState(fallbackRoomId);
-    const parsed = JSON.parse(raw);
     const base = createDefaultState(fallbackRoomId);
-    return {
-      ...base,
-      ...parsed,
-      wallet: {
-        diamonds: typeof parsed.wallet?.diamonds === 'number' ? parsed.wallet.diamonds : base.wallet.diamonds,
-        crystals: typeof parsed.wallet?.crystals === 'number' ? parsed.wallet.crystals : base.wallet.crystals,
-      },
-      roomLock: { ...base.roomLock, ...(parsed.roomLock || {}) },
-      character: { ...base.character, ...(parsed.character || {}) },
-      room: { ...base.room, ...(parsed.room || {}) },
-    };
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    return mergeParsedState(base, parsed);
   } catch {
     return createDefaultState(fallbackRoomId);
   }
@@ -530,6 +669,52 @@ export function savePlayerState(state, accountId = null) {
     localStorage.setItem(key, JSON.stringify(state));
   } catch {
     // Bỏ qua nếu bộ nhớ đầy
+  }
+}
+
+// Đồng bộ trạng thái người chơi lên Supabase (tiền tệ, nhân vật, chủ đề phòng, bố cục & kho đồ, nhiệm vụ)
+export async function savePlayerStateCloud(state, accountId = null) {
+  savePlayerState(state, accountId);
+  return syncGameStateToCloud({
+    diamonds: state.wallet?.diamonds ?? 0,
+    crystals: state.wallet?.crystals ?? 0,
+    character_data: state.character || {},
+    room_lock: state.roomLock || {},
+    room_data: state.room || {},
+    tasks_data: state.tasks || {},
+  });
+}
+
+// Tải hồ sơ từ Supabase và hợp nhất về localStorage để chơi đồng bộ trên mọi thiết bị
+export async function hydratePlayerStateFromCloud(fallbackRoomId = 'spring', accountId = null) {
+  const localState = loadPlayerState(fallbackRoomId, accountId);
+  try {
+    const profile = await getCurrentProfile();
+    if (!profile) return localState;
+
+    const merged = mergeParsedState(localState, {
+      wallet: {
+        diamonds: typeof profile.diamonds === 'number' ? profile.diamonds : localState.wallet.diamonds,
+        crystals: typeof profile.crystals === 'number' ? profile.crystals : localState.wallet.crystals,
+      },
+      character: profile.character_data && Object.keys(profile.character_data).length > 0
+        ? profile.character_data
+        : localState.character,
+      roomLock: profile.room_lock && Object.keys(profile.room_lock).length > 0
+        ? profile.room_lock
+        : localState.roomLock,
+      room: profile.room_data && Object.keys(profile.room_data).length > 0
+        ? profile.room_data
+        : localState.room,
+      tasks: profile.tasks_data && Object.keys(profile.tasks_data).length > 0
+        ? profile.tasks_data
+        : localState.tasks,
+    });
+
+    savePlayerState(merged, accountId);
+    return merged;
+  } catch {
+    return localState;
   }
 }
 

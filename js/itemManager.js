@@ -1,16 +1,105 @@
+// js/itemManager.js
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { GRID_CONFIG, ROOM_SIZE, WALL_HEIGHT_WORLD } from './gridSystem.js';
-import { SHOP_CATALOG } from './gameStore.js';
+import { SHOP_CATALOG, onRemoteShopUpdated } from './gameStore.js';
 
 const ALL_ITEMS_MAP = new Map();
-Object.entries(SHOP_CATALOG).forEach(([category, list]) => {
-  list.forEach((item) => {
-    ALL_ITEMS_MAP.set(item.id, { ...item, category });
+const gltfLoader = new GLTFLoader();
+const gltfTemplateCache = new Map();
+
+function rebuildItemsMap() {
+  ALL_ITEMS_MAP.clear();
+  Object.entries(SHOP_CATALOG).forEach(([category, list]) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((item) => {
+      ALL_ITEMS_MAP.set(item.id, { ...item, category: item.category || category });
+    });
   });
+}
+
+rebuildItemsMap();
+onRemoteShopUpdated(() => {
+  rebuildItemsMap();
 });
 
 export function getItemDefinition(itemId) {
   return ALL_ITEMS_MAP.get(itemId) || null;
+}
+
+function normalizeLoadedGltfModel(rawScene, targetHeight = 1.1) {
+  const wrapper = new THREE.Group();
+  const cloned = rawScene.clone(true);
+  cloned.traverse((child) => {
+    if (child.isMesh) {
+      child.castShadow = true;
+      child.receiveShadow = true;
+    }
+  });
+  wrapper.add(cloned);
+
+  const box = new THREE.Box3().setFromObject(wrapper);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+  const scale = targetHeight / maxDim;
+  wrapper.scale.setScalar(scale);
+
+  // Đưa đáy mô hình về đúng y = 0 và tâm XZ về (0, 0) để đặt chuẩn trên lưới & mặt bàn
+  wrapper.updateMatrixWorld(true);
+  const scaledBox = new THREE.Box3().setFromObject(wrapper);
+  const center = new THREE.Vector3();
+  scaledBox.getCenter(center);
+  cloned.position.x -= center.x;
+  cloned.position.z -= center.z;
+  cloned.position.y -= scaledBox.min.y;
+
+  return wrapper;
+}
+
+function loadGlbTemplate(modelUrl, category = 'decor') {
+  if (!modelUrl) return Promise.resolve(null);
+  if (gltfTemplateCache.has(modelUrl)) {
+    return Promise.resolve(gltfTemplateCache.get(modelUrl));
+  }
+
+  const targetHeight =
+    category === 'bed' ? 1.25 :
+    category === 'cabinet' ? 1.65 :
+    category === 'table' || category === 'chair' ? 0.85 :
+    category === 'window' || category === 'curtain' ? 1.25 :
+    category === 'rug' ? 0.12 : 0.65;
+
+  const promise = new Promise((resolve, reject) => {
+    gltfLoader.load(
+      modelUrl,
+      (gltf) => {
+        try {
+          const normalized = normalizeLoadedGltfModel(gltf.scene, targetHeight);
+          gltfTemplateCache.set(modelUrl, normalized);
+          resolve(normalized);
+        } catch (err) {
+          reject(err);
+        }
+      },
+      undefined,
+      (err) => reject(err)
+    );
+  }).catch((err) => {
+    console.warn('Không tải được file .glb, dùng mô hình mặc định:', modelUrl, err);
+    return null;
+  });
+
+  gltfTemplateCache.set(modelUrl, promise);
+  return promise;
+}
+
+function attachGroupMetadata(group) {
+  group.traverse((child) => {
+    if (child.isMesh) {
+      child.userData.itemGroup = group;
+    }
+  });
 }
 
 // Làm sáng món đồ đang được chọn hoặc đang chuẩn bị đặt xuống
@@ -41,8 +130,8 @@ function setMeshHighlight(group, isHighlighted) {
   });
 }
 
-// Dựng mô hình 3D cho từng vật phẩm
-function buildItemMesh(def) {
+// Dựng mô hình 3D mặc định cho từng vật phẩm
+function buildFallbackItemMesh(def) {
   const group = new THREE.Group();
   const id = def.id;
 
@@ -227,18 +316,45 @@ function buildItemMesh(def) {
     }
   }
 
-  group.traverse((child) => {
-    if (child.isMesh) {
-      child.userData.itemGroup = group;
-    }
-  });
-
+  attachGroupMetadata(group);
   return group;
+}
+
+function buildItemMesh(def) {
+  return buildFallbackItemMesh(def);
+}
+
+function upgradeGroupWithGlbIfAvailable(targetGroup, def, { isGhost = false, opacity = 1 } = {}) {
+  const modelUrl = def?.modelUrl || def?.model_url;
+  if (!modelUrl) return;
+
+  loadGlbTemplate(modelUrl, def.category).then((template) => {
+    if (!template || !targetGroup.parent) return;
+
+    // Xóa các mesh dựng sẵn trước đó và gắn bản sao của model .glb đã chuẩn hóa
+    const toRemove = [...targetGroup.children];
+    toRemove.forEach((ch) => targetGroup.remove(ch));
+
+    const glbClone = template.clone(true);
+    glbClone.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = !isGhost;
+        child.receiveShadow = !isGhost;
+        if (isGhost && child.material) {
+          child.material = child.material.clone();
+          child.material.transparent = true;
+          child.material.opacity = opacity;
+        }
+      }
+    });
+    targetGroup.add(glbClone);
+    attachGroupMetadata(targetGroup);
+  });
 }
 
 function getItemHalfExtents(def, rotationY = 0) {
   if (typeof def._baseHalfX !== 'number' || typeof def._baseHalfZ !== 'number') {
-    const tempMesh = buildItemMesh(def);
+    const tempMesh = buildFallbackItemMesh(def);
     const box = new THREE.Box3().setFromObject(tempMesh);
     const size = new THREE.Vector3();
     box.getSize(size);
@@ -247,8 +363,6 @@ function getItemHalfExtents(def, rotationY = 0) {
   }
   const quarterTurns = Math.round(rotationY / (Math.PI / 2));
   const isRotated90 = Math.abs(quarterTurns) % 2 === 1;
-
-
 
   return {
     halfX: isRotated90 ? def._baseHalfZ : def._baseHalfX,
@@ -381,6 +495,7 @@ export function createRoomItemManager({ scene, camera, renderer, sharedDecorGrou
     }
 
     sharedDecorGroup.add(mesh);
+    upgradeGroupWithGlbIfAvailable(mesh, def, { isGhost: false });
     placedObjects.set(record.uid, { record, mesh, surfaceCollider });
   }
 
@@ -494,12 +609,13 @@ export function createRoomItemManager({ scene, camera, renderer, sharedDecorGrou
     if (!def) return false;
 
     const isPreview = Boolean(options.isPreview);
+    const opacity = isPreview ? 0.72 : 0.88;
     const ghostMesh = buildItemMesh(def);
     ghostMesh.traverse((c) => {
       if (c.isMesh) {
         c.material = c.material.clone();
         c.material.transparent = true;
-        c.material.opacity = isPreview ? 0.72 : 0.88;
+        c.material.opacity = opacity;
       }
     });
     setMeshHighlight(ghostMesh, true);
@@ -508,6 +624,7 @@ export function createRoomItemManager({ scene, camera, renderer, sharedDecorGrou
     ghostMesh.position.set(initial.x, initial.y, initial.z);
     ghostMesh.rotation.y = initial.rotationY;
     sharedDecorGroup.add(ghostMesh);
+    upgradeGroupWithGlbIfAvailable(ghostMesh, def, { isGhost: true, opacity });
 
     isDragging = false;
     activePlacement = {

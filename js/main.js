@@ -30,6 +30,7 @@ import {
   getSavedGoogleAccounts,
   loginOrRegisterGoogle,
 } from './authManager.js';
+import { supabase } from './supabaseClient.js';
 
 const container = document.getElementById('canvas-container');
 const {
@@ -37,7 +38,6 @@ const {
   controls,
   scene,
   camera,
-  pedestal,
   sharedDecorGroup,
   rooms,
   getActiveIndex,
@@ -83,7 +83,6 @@ const googleEmailInputEl = document.getElementById('google-email-input');
 const hudTopEl = document.getElementById('hud-top');
 const roomTitleBoxEl = document.getElementById('room-title-box');
 const pageLabelEl = document.getElementById('page-label');
-const roomTopActionsEl = document.getElementById('room-top-actions');
 const roomNameEl = document.getElementById('room-name');
 const roomSubtitleEl = document.getElementById('room-subtitle');
 const visitBannerEl = document.getElementById('visit-banner');
@@ -139,6 +138,8 @@ const wardrobeNextPageBtn = document.getElementById('wardrobe-next-page');
 const wardrobePageIndicatorEl = document.getElementById('wardrobe-page-indicator');
 
 const friendsDrawerEl = document.getElementById('friends-drawer');
+const friendSearchInputEl = document.getElementById('friend-search-input');
+const btnFriendSearch = document.getElementById('btn-friend-search');
 const friendsListEl = document.getElementById('friends-list');
 const btnFriendsScroll = document.getElementById('btn-friends-scroll');
 
@@ -160,7 +161,7 @@ const btnItemCancel = document.getElementById('btn-item-cancel');
 // Phiên đăng nhập & dữ liệu người chơi theo từng tài khoản
 let currentSession = null;
 let playerState = loadPlayerState(rooms[0]?.id || 'spring', null);
-let authMode = 'login'; // 'login' | 'register'
+let authMode = 'login';
 let isSubmittingAuth = false;
 
 function persistState(syncCloud = true) {
@@ -200,25 +201,277 @@ let activeWardrobeCat = 'all';
 let wardrobePage = 0;
 const SHOP_ITEMS_PER_PAGE = 4;
 
+// Chat & Bạn bè trực tuyến qua Supabase + Realtime
 let activeChatTab = 'global';
 const globalMessages = [
   { sender: 'Hệ thống', text: 'Chào mừng đến với kênh Chat Cộng Đồng MY DREAM ROOM!' },
-  { sender: 'Minh Anh', text: 'Ai cần kim cương làm nhiệm vụ mời bạn qua mã mời nào!' },
 ];
 const roomMessagesMap = {
   my_room: [{ sender: 'Hệ thống', text: 'Kênh chat riêng trong phòng của bạn.' }],
 };
 
-const SAMPLE_FRIENDS = [
-  { id: 'minh-anh', name: 'Nhà Minh Anh', roomIndex: 1, isLocked: false, wallColor: '#e0f2fe', tileColor: '#fef3c7', placedItems: [] },
-  { id: 'bao-nam', name: 'Nhà Bảo Nam', roomIndex: 3, isLocked: true, wallColor: '#f3e8ff', tileColor: '#e2e8f0', placedItems: [] },
-  { id: 'gia-han', name: 'Nhà Gia Hân', roomIndex: 0, isLocked: false, wallColor: '#ffe4ec', tileColor: '#ffffff', placedItems: [] },
-  { id: 'khanh-duy', name: 'Nhà Khánh Duy', roomIndex: 2, isLocked: true, wallColor: '#fdf3e7', tileColor: '#f3d5b5', placedItems: [] },
-  { id: 'thao-vy', name: 'Nhà Thảo Vy', roomIndex: 1, isLocked: false, wallColor: '#dcfce7', tileColor: '#ffffff', placedItems: [] },
-  { id: 'hoang-long', name: 'Nhà Hoàng Long', roomIndex: 3, isLocked: false, wallColor: '#f1f5f9', tileColor: '#dbeafe', placedItems: [] },
-  { id: 'ngoc-nhi', name: 'Nhà Ngọc Nhi', roomIndex: 0, isLocked: true, wallColor: '#fef9c3', tileColor: '#fce7f3', placedItems: [] },
-  { id: 'tuan-kiet', name: 'Nhà Tuấn Kiệt', roomIndex: 2, isLocked: false, wallColor: '#ffedd5', tileColor: '#d4a373', placedItems: [] },
-];
+let onlineFriends = [];
+let pendingIncomingRequests = [];
+let pendingOutgoingIds = new Set();
+let searchFriendResults = [];
+let realtimeChannel = null;
+
+function getMyAuthUid() {
+  return currentSession?.supabaseUserId || currentSession?.accountId || null;
+}
+
+function getActiveChatChannel() {
+  if (activeChatTab === 'global') return 'global';
+  if (visitingFriend?.ownerId) return `room:${visitingFriend.ownerId}`;
+  const myUid = getMyAuthUid();
+  return myUid ? `room:${myUid}` : 'room:my_room';
+}
+
+async function isCharacterNameTaken(name, excludeUserId = null) {
+  const clean = String(name || '').trim();
+  if (!clean) return false;
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, character_name, character_data')
+      .or(`character_name.ilike.${clean},character_data->>name.ilike.${clean}`)
+      .limit(10);
+
+    if (error || !Array.isArray(data)) return false;
+    return data.some((row) => {
+      if (excludeUserId && row.id === excludeUserId) return false;
+      const existingName = (row.character_name || row.character_data?.name || '').trim().toLowerCase();
+      return existingName === clean.toLowerCase();
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function loadFriendsDataFromCloud() {
+  const myUid = getMyAuthUid();
+  if (!myUid) return;
+
+  try {
+    const { data: rels, error: relErr } = await supabase
+      .from('friendships')
+      .select('id, requester_id, addressee_id, status')
+      .or(`requester_id.eq.${myUid},addressee_id.eq.${myUid}`);
+
+    if (relErr || !Array.isArray(rels)) return;
+
+    const otherIds = new Set();
+    rels.forEach((r) => {
+      if (r.requester_id !== myUid) otherIds.add(r.requester_id);
+      if (r.addressee_id !== myUid) otherIds.add(r.addressee_id);
+    });
+
+    const profileMap = new Map();
+    if (otherIds.size > 0) {
+      const { data: profs } = await supabase
+        .from('profiles')
+        .select('id, username, character_name, character_data, room_data')
+        .in('id', Array.from(otherIds));
+
+      (profs || []).forEach((p) => {
+        profileMap.set(p.id, p);
+      });
+    }
+
+    const accepted = [];
+    const incoming = [];
+    const outgoing = new Set();
+
+    rels.forEach((r) => {
+      const isRequester = r.requester_id === myUid;
+      const otherId = isRequester ? r.addressee_id : r.requester_id;
+      const prof = profileMap.get(otherId) || {};
+      const roomData = prof.room_data || {};
+      const themeId = roomData.roomLock?.activeThemeId || roomData.room?.roomId || 'spring';
+      const roomIdx = Math.max(0, rooms.findIndex((rm) => rm.id === themeId));
+      const charName = prof.character_name || prof.character_data?.name || prof.username || 'Người chơi';
+
+      if (r.status === 'accepted') {
+        accepted.push({
+          id: otherId,
+          ownerId: otherId,
+          name: `Nhà ${charName}`,
+          charName,
+          roomIndex: roomIdx,
+          isLocked: Boolean(roomData.room?.isDoorLocked),
+          wallColor: roomData.room?.wallColor || '#fff5f8',
+          tileColor: roomData.room?.tileColor || '#ffffff',
+          placedItems: Array.isArray(roomData.room?.placedItems) ? roomData.room.placedItems : [],
+          characterData: prof.character_data || null,
+        });
+      } else if (r.status === 'pending') {
+        if (isRequester) {
+          outgoing.add(otherId);
+        } else {
+          incoming.push({
+            friendshipId: r.id,
+            requesterId: otherId,
+            charName,
+          });
+        }
+      }
+    });
+
+    onlineFriends = accepted;
+    pendingIncomingRequests = incoming;
+    pendingOutgoingIds = outgoing;
+  } catch {
+    // Giữ nguyên danh sách hiện tại nếu mất kết nối tạm thời
+  }
+}
+
+async function searchPlayersToAdd(keyword) {
+  const myUid = getMyAuthUid();
+  const q = String(keyword || '').trim();
+  if (!myUid || !q) {
+    searchFriendResults = [];
+    renderFriendsList();
+    return;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, username, character_name, character_data')
+      .or(`character_name.ilike.%${q}%,username.ilike.%${q}%,character_data->>name.ilike.%${q}%`)
+      .neq('id', myUid)
+      .limit(10);
+
+    if (error) {
+      showBanner('Không thể tìm kiếm người chơi lúc này.', true);
+      return;
+    }
+
+    searchFriendResults = (data || []).map((p) => ({
+      id: p.id,
+      charName: p.character_name || p.character_data?.name || p.username || 'Người chơi',
+      username: p.username || '',
+    }));
+    renderFriendsList();
+  } catch {
+    showBanner('Lỗi kết nối khi tìm bạn bè.', true);
+  }
+}
+
+async function sendFriendRequest(targetUserId) {
+  const myUid = getMyAuthUid();
+  if (!myUid || !targetUserId || targetUserId === myUid) return;
+
+  const { error } = await supabase.from('friendships').insert({
+    requester_id: myUid,
+    addressee_id: targetUserId,
+    status: 'pending',
+  });
+
+  if (error) {
+    showBanner('Đã gửi lời mời hoặc đang chờ phản hồi.', true);
+    return;
+  }
+
+  pendingOutgoingIds.add(targetUserId);
+  showBanner('Đã gửi lời mời kết bạn!');
+  await loadFriendsDataFromCloud();
+  renderFriendsList();
+}
+
+async function acceptFriendRequest(friendshipId) {
+  const { error } = await supabase
+    .from('friendships')
+    .update({ status: 'accepted' })
+    .eq('id', friendshipId);
+
+  if (error) {
+    showBanner('Không thể chấp nhận lời mời lúc này.', true);
+    return;
+  }
+
+  showBanner('Đã trở thành bạn bè!');
+  await loadFriendsDataFromCloud();
+  renderFriendsList();
+}
+
+async function loadChatHistoryFromCloud(channel) {
+  try {
+    const { data, error } = await supabase
+      .from('chat_messages')
+      .select('id, sender_id, sender_name, channel, content, created_at')
+      .eq('channel', channel)
+      .order('created_at', { ascending: true })
+      .limit(50);
+
+    if (error || !Array.isArray(data)) return;
+    const myUid = getMyAuthUid();
+    const mapped = data.map((row) => ({
+      id: row.id,
+      sender: row.sender_name || 'Người chơi',
+      text: row.content || '',
+      isMe: Boolean(myUid && row.sender_id === myUid),
+    }));
+
+    if (channel === 'global') {
+      globalMessages.splice(0, globalMessages.length, ...mapped);
+    } else {
+      roomMessagesMap[channel] = mapped;
+    }
+  } catch {
+    // Bỏ qua nếu chưa có dữ liệu
+  }
+}
+
+function subscribeRealtimeSocial() {
+  if (realtimeChannel) {
+    supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+  const myUid = getMyAuthUid();
+  if (!myUid) return;
+
+  realtimeChannel = supabase
+    .channel(`dream-room-social-${myUid}`)
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'chat_messages' },
+      (payload) => {
+        const row = payload.new;
+        if (!row) return;
+        const msg = {
+          id: row.id,
+          sender: row.sender_name || 'Người chơi',
+          text: row.content || '',
+          isMe: row.sender_id === myUid,
+        };
+        if (row.channel === 'global') {
+          if (!globalMessages.some((m) => m.id === msg.id)) {
+            globalMessages.push(msg);
+          }
+        } else if (row.channel) {
+          if (!roomMessagesMap[row.channel]) roomMessagesMap[row.channel] = [];
+          if (!roomMessagesMap[row.channel].some((m) => m.id === msg.id)) {
+            roomMessagesMap[row.channel].push(msg);
+          }
+        }
+        if (!chatDrawerEl.classList.contains('is-hidden')) {
+          renderChat();
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'friendships' },
+      async () => {
+        await loadFriendsDataFromCloud();
+        if (!friendsDrawerEl.classList.contains('is-hidden')) {
+          renderFriendsList();
+        }
+      }
+    )
+    .subscribe();
+}
 
 // Nhân vật chính trong phòng (Bước 2 & Bước 3)
 const chibi = createChibiCharacter();
@@ -547,7 +800,6 @@ function openAuthScreen() {
   updatePasswordRuleHints('');
 }
 
-// Sau khi đăng nhập / đăng ký thành công -> đồng bộ Cloud & phân luồng tự động
 async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
   currentSession = session;
   const fallbackRoomId = rooms[0]?.id || 'spring';
@@ -565,6 +817,8 @@ async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
   roomTitleBoxEl.classList.remove('is-hidden');
 
   syncWalletUI(false);
+  await loadFriendsDataFromCloud();
+  subscribeRealtimeSocial();
 
   if (playerState.character.isCreated && playerState.roomLock.isLockedForever) {
     const activeIdx = rooms.findIndex((r) => r.id === playerState.roomLock.activeThemeId);
@@ -663,7 +917,7 @@ function openCharacterCreationStep() {
   syncCharacterStageUI();
 }
 
-// ===== BƯỚC 2: CHỌN PHÒNG (NHÂN VẬT + TÊN ĐỨNG SẴN TRONG PHÒNG) =====
+// ===== BƯỚC 2: CHỌN PHÒNG =====
 function openRoomSelectionStep() {
   appStage = 'select_room';
   charCarouselGroup.visible = false;
@@ -717,7 +971,7 @@ function syncLockButton() {
   btnToggleLock.classList.toggle('is-open', !locked);
 }
 
-// ===== SHOP 10 NHÓM + XEM THỬ TRƯỚC + NÚT MUA RIÊNG =====
+// ===== SHOP 10 NHÓM =====
 function renderShopTabs() {
   shopTabsEl.innerHTML = '';
   SHOP_CATEGORIES.forEach((cat) => {
@@ -1041,23 +1295,108 @@ function renderTasks() {
   });
 }
 
-// ===== BẠN BÈ =====
+// ===== BẠN BÈ & CHAT =====
 function renderFriendsList() {
   friendsListEl.innerHTML = '';
-  SAMPLE_FRIENDS.forEach((friend) => {
-    const card = document.createElement('div');
-    card.className = 'friend-card';
-    card.innerHTML = `
-      <div class="friend-info">
-        <strong>${friend.name}</strong>
-        <span>${friend.isLocked ? '🔒 Đang khóa cửa' : '🔓 Đang mở cửa'}</span>
-      </div>
-      <button type="button" class="friend-visit-btn">Ghé thăm</button>
-    `;
-    card.querySelector('.friend-visit-btn').addEventListener('click', () => visitFriendRoom(friend));
-    friendsListEl.appendChild(card);
+  const friendIds = new Set(onlineFriends.map((f) => f.id));
+
+  if (searchFriendResults.length > 0) {
+    const searchTitle = document.createElement('div');
+    searchTitle.style.cssText = 'font-size:11px;font-weight:800;color:#7c5dfa;margin:4px 0;';
+    searchTitle.textContent = '🔎 Kết quả tìm kiếm';
+    friendsListEl.appendChild(searchTitle);
+
+    searchFriendResults.forEach((p) => {
+      const isFriend = friendIds.has(p.id);
+      const isPending = pendingOutgoingIds.has(p.id);
+      const row = document.createElement('div');
+      row.className = 'friend-card';
+      row.innerHTML = `
+        <div class="friend-info">
+          <strong>${p.charName}</strong>
+          <span>${p.username ? `@${p.username}` : 'Người chơi'}</span>
+        </div>
+        <button type="button" class="friend-visit-btn" ${isFriend || isPending ? 'disabled' : ''}>
+          ${isFriend ? 'Đã là bạn' : isPending ? 'Đã gửi' : '+ Kết bạn'}
+        </button>
+      `;
+      const btn = row.querySelector('button');
+      if (!isFriend && !isPending) {
+        btn.addEventListener('click', () => sendFriendRequest(p.id));
+      }
+      friendsListEl.appendChild(row);
+    });
+  }
+
+  if (pendingIncomingRequests.length > 0) {
+    const reqTitle = document.createElement('div');
+    reqTitle.style.cssText = 'font-size:11px;font-weight:800;color:#d97706;margin:8px 0 4px;';
+    reqTitle.textContent = `📩 Lời mời kết bạn (${pendingIncomingRequests.length})`;
+    friendsListEl.appendChild(reqTitle);
+
+    pendingIncomingRequests.forEach((req) => {
+      const row = document.createElement('div');
+      row.className = 'friend-card';
+      row.innerHTML = `
+        <div class="friend-info">
+          <strong>${req.charName}</strong>
+          <span>Muốn kết bạn với bạn</span>
+        </div>
+        <button type="button" class="friend-visit-btn">Đồng ý</button>
+      `;
+      row.querySelector('button').addEventListener('click', () => acceptFriendRequest(req.friendshipId));
+      friendsListEl.appendChild(row);
+    });
+  }
+
+  const listTitle = document.createElement('div');
+  listTitle.style.cssText = 'font-size:11px;font-weight:800;color:#4a3b5c;margin:8px 0 4px;';
+  listTitle.textContent = `🏡 Bạn bè (${onlineFriends.length})`;
+  friendsListEl.appendChild(listTitle);
+
+  if (onlineFriends.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'font-size:12px;color:#76648c;padding:8px 4px;';
+    empty.textContent = 'Chưa có bạn bè — hãy nhập tên nhân vật ở ô trên để tìm và kết bạn!';
+    friendsListEl.appendChild(empty);
+  } else {
+    onlineFriends.forEach((friend) => {
+      const card = document.createElement('div');
+      card.className = 'friend-card';
+      card.innerHTML = `
+        <div class="friend-info">
+          <strong>${friend.name}</strong>
+          <span>${friend.isLocked ? '🔒 Đang khóa cửa' : '🔓 Đang mở cửa'}</span>
+        </div>
+        <button type="button" class="friend-visit-btn">Ghé thăm</button>
+      `;
+      card.querySelector('.friend-visit-btn').addEventListener('click', () => visitFriendRoom(friend));
+      friendsListEl.appendChild(card);
+    });
+  }
+
+  btnFriendsScroll.classList.toggle('is-hidden', onlineFriends.length <= 5);
+}
+
+function renderChat() {
+  document.querySelectorAll('[data-chat-tab]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.chatTab === activeChatTab);
   });
-  btnFriendsScroll.classList.toggle('is-hidden', SAMPLE_FRIENDS.length <= 6);
+  const channelKey = getActiveChatChannel();
+  if (!roomMessagesMap[channelKey]) {
+    roomMessagesMap[channelKey] = [
+      { sender: 'Hệ thống', text: `Kênh chat riêng tại ${visitingFriend ? visitingFriend.name : 'phòng của bạn'}.` },
+    ];
+  }
+  const list = activeChatTab === 'global' ? globalMessages : roomMessagesMap[channelKey];
+  chatMessagesEl.innerHTML = '';
+  list.forEach((m) => {
+    const div = document.createElement('div');
+    div.className = `chat-msg${m.isMe ? ' is-me' : ''}`;
+    div.innerHTML = `<div class="sender">${m.sender}</div><div>${m.text}</div>`;
+    chatMessagesEl.appendChild(div);
+  });
+  chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 }
 
 // ===== ĐỔI GIAO DIỆN PHÒNG =====
@@ -1134,26 +1473,6 @@ function renderThemesList() {
 
     themesListEl.appendChild(card);
   });
-}
-
-// ===== CHAT =====
-function renderChat() {
-  document.querySelectorAll('[data-chat-tab]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.chatTab === activeChatTab);
-  });
-  const key = visitingFriend ? `friend_${visitingFriend.id}` : 'my_room';
-  if (!roomMessagesMap[key]) {
-    roomMessagesMap[key] = [{ sender: 'Hệ thống', text: `Kênh chat riêng tại ${visitingFriend ? visitingFriend.name : 'phòng của bạn'}.` }];
-  }
-  const list = activeChatTab === 'global' ? globalMessages : roomMessagesMap[key];
-  chatMessagesEl.innerHTML = '';
-  list.forEach((m) => {
-    const div = document.createElement('div');
-    div.className = `chat-msg${m.isMe ? ' is-me' : ''}`;
-    div.innerHTML = `<div class="sender">${m.sender}</div><div>${m.text}</div>`;
-    chatMessagesEl.appendChild(div);
-  });
-  chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 }
 
 // ===== BƯỚC 3: VÀO PHÒNG CHƠI =====
@@ -1385,6 +1704,10 @@ googleEmailFormEl.addEventListener('submit', async (e) => {
 });
 
 btnLogout.addEventListener('click', async () => {
+  if (realtimeChannel) {
+    supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
   await logoutSession();
   currentSession = null;
   openAuthScreen();
@@ -1431,10 +1754,17 @@ btnRandomName.addEventListener('click', () => {
   charCarouselPool.forEach((c) => c.setName(draftCharName));
 });
 
-btnConfirmCharacter.addEventListener('click', () => {
+btnConfirmCharacter.addEventListener('click', async () => {
   const finalName = draftCharName.trim();
   if (!finalName) {
     showBanner('Vui lòng đặt tên nhân vật (1 - 12 ký tự) trước khi chọn phòng!', true);
+    charNameInputEl.focus();
+    return;
+  }
+
+  const taken = await isCharacterNameTaken(finalName, getMyAuthUid());
+  if (taken) {
+    showBanner(`Tên nhân vật "${finalName}" đã có người sử dụng, vui lòng chọn tên khác!`, true);
     charNameInputEl.focus();
     return;
   }
@@ -1522,7 +1852,6 @@ btnOpenShop.addEventListener('click', async () => {
     shopDrawerEl.classList.remove('is-hidden');
     syncPlacementBar();
 
-    // Kéo danh mục & model .glb mới nhất từ Supabase
     await fetchRemoteShopCatalog();
     if (!shopDrawerEl.classList.contains('is-hidden')) {
       renderShopPage();
@@ -1543,10 +1872,19 @@ btnOpenWardrobe.addEventListener('click', () => {
   }
 });
 
-btnOpenFriends.addEventListener('click', () => {
+btnFriendSearch?.addEventListener('click', () => searchPlayersToAdd(friendSearchInputEl?.value || ''));
+friendSearchInputEl?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    searchPlayersToAdd(friendSearchInputEl.value);
+  }
+});
+
+btnOpenFriends.addEventListener('click', async () => {
   const opening = friendsDrawerEl.classList.contains('is-hidden');
   closeAllDrawers();
   if (opening) {
+    await loadFriendsDataFromCloud();
     renderFriendsList();
     friendsDrawerEl.classList.remove('is-hidden');
   }
@@ -1561,10 +1899,11 @@ btnOpenTasks.addEventListener('click', () => {
   }
 });
 
-btnOpenChat.addEventListener('click', () => {
+btnOpenChat.addEventListener('click', async () => {
   const opening = chatDrawerEl.classList.contains('is-hidden');
   closeAllDrawers();
   if (opening) {
+    await loadChatHistoryFromCloud(getActiveChatChannel());
     renderChat();
     chatDrawerEl.classList.remove('is-hidden');
   }
@@ -1587,25 +1926,53 @@ wardrobePrevPageBtn.addEventListener('click', () => { wardrobePage -= 1; renderW
 wardrobeNextPageBtn.addEventListener('click', () => { wardrobePage += 1; renderWardrobePage(); });
 
 document.querySelectorAll('[data-chat-tab]').forEach((btn) => {
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', async () => {
     activeChatTab = btn.dataset.chatTab;
+    await loadChatHistoryFromCloud(getActiveChatChannel());
     renderChat();
   });
 });
 
-chatFormEl.addEventListener('submit', (e) => {
+chatFormEl.addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = chatInputEl.value.trim();
   if (!text) return;
+  const myUid = getMyAuthUid();
   const senderName = playerState.character.name || 'Bạn';
-  const msg = { sender: senderName, text, isMe: true };
-  if (activeChatTab === 'global') globalMessages.push(msg);
-  else {
-    const key = visitingFriend ? `friend_${visitingFriend.id}` : 'my_room';
-    if (!roomMessagesMap[key]) roomMessagesMap[key] = [];
-    roomMessagesMap[key].push(msg);
-  }
+  const channelKey = getActiveChatChannel();
   chatInputEl.value = '';
+
+  if (myUid) {
+    const { data, error } = await supabase
+      .from('chat_messages')
+      .insert({
+        sender_id: myUid,
+        sender_name: senderName,
+        channel: channelKey,
+        content: text,
+      })
+      .select('id, sender_name, content')
+      .single();
+
+    if (!error && data) {
+      const msg = { id: data.id, sender: data.sender_name, text: data.content, isMe: true };
+      const targetArr = activeChatTab === 'global'
+        ? globalMessages
+        : (roomMessagesMap[channelKey] = roomMessagesMap[channelKey] || []);
+      if (!targetArr.some((m) => m.id === msg.id)) {
+        targetArr.push(msg);
+      }
+      renderChat();
+      return;
+    }
+  }
+
+  const fallbackMsg = { sender: senderName, text, isMe: true };
+  if (activeChatTab === 'global') globalMessages.push(fallbackMsg);
+  else {
+    if (!roomMessagesMap[channelKey]) roomMessagesMap[channelKey] = [];
+    roomMessagesMap[channelKey].push(fallbackMsg);
+  }
   renderChat();
 });
 

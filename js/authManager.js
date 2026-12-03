@@ -1,5 +1,9 @@
+// js/authManager.js
+import { supabase, getCurrentProfile } from './supabaseClient.js';
+
 const ACCOUNTS_KEY = 'MY_DREAM_ROOM_ACCOUNTS_V1';
 const SESSION_KEY = 'MY_DREAM_ROOM_SESSION_V1';
+const CLOUD_PROFILE_KEY = 'MY_DREAM_ROOM_CLOUD_PROFILE_V1';
 
 function readAccounts() {
   try {
@@ -16,6 +20,14 @@ function writeAccounts(list) {
   } catch {
     // Bỏ qua nếu bộ nhớ đầy
   }
+}
+
+function toAuthEmail(identifier = '') {
+  const clean = String(identifier).trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return clean;
+  const slug = clean.replace(/[^a-z0-9_.-]/g, '_');
+  return `${slug}@mydreamroom.local`;
 }
 
 // Kiểm tra quy định mật khẩu: ít nhất 1 chữ HOA, 1 chữ thường, 1 chữ số và >= 6 ký tự
@@ -49,6 +61,7 @@ export function getCurrentSession() {
 function saveSession(account) {
   const session = {
     accountId: account.accountId,
+    supabaseUserId: account.supabaseUserId || null,
     username: account.username,
     email: account.email || '',
     provider: account.provider,
@@ -58,12 +71,85 @@ function saveSession(account) {
   return session;
 }
 
-export function logoutSession() {
+export async function logoutSession() {
   localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(CLOUD_PROFILE_KEY);
+  try {
+    await supabase.auth.signOut();
+  } catch {
+    // Bỏ qua lỗi mạng khi đăng xuất
+  }
+}
+
+async function syncSupabaseAuthAndProfile({ email, password, username, provider = 'local', isRegister = false }) {
+  if (!email || !password) return null;
+
+  try {
+    let authRes;
+    if (isRegister) {
+      authRes = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            username,
+            provider,
+          },
+        },
+      });
+      // Nếu email đã tồn tại trên Supabase thì thử đăng nhập luôn
+      if (authRes.error && /already registered/i.test(authRes.error.message)) {
+        authRes = await supabase.auth.signInWithPassword({ email, password });
+      }
+    } else {
+      authRes = await supabase.auth.signInWithPassword({ email, password });
+    }
+
+    if (authRes?.error || !authRes?.data?.user) {
+      return null;
+    }
+
+    const user = authRes.data.user;
+    let profile = await getCurrentProfile();
+
+    if (!profile) {
+      const { data: created } = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: user.id,
+            email: user.email || email,
+            username: username || email.split('@')[0],
+            role: 'player',
+          },
+          { onConflict: 'id' }
+        )
+        .select('*')
+        .maybeSingle();
+      profile = created || null;
+    }
+
+    if (profile) {
+      localStorage.setItem(CLOUD_PROFILE_KEY, JSON.stringify(profile));
+    }
+
+    return { user, profile };
+  } catch {
+    return null;
+  }
+}
+
+export function getCachedCloudProfile() {
+  try {
+    const raw = localStorage.getItem(CLOUD_PROFILE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
 }
 
 // Đăng ký bằng Tài khoản thường
-export function registerLocalAccount({ username, password, confirmPassword }) {
+export async function registerLocalAccount({ username, password, confirmPassword }) {
   const cleanUser = (username || '').trim();
   if (cleanUser.length < 3 || cleanUser.length > 20) {
     return { ok: false, error: 'Tên tài khoản cần từ 3 đến 20 ký tự!' };
@@ -91,9 +177,25 @@ export function registerLocalAccount({ username, password, confirmPassword }) {
     return { ok: false, error: 'Tên tài khoản này đã tồn tại, hãy chọn tên khác!' };
   }
 
-  const newAccount = {
-    accountId: `local_${cleanUser.toLowerCase()}_${Date.now()}`,
+  const authEmail = toAuthEmail(cleanUser);
+  const cloud = await syncSupabaseAuthAndProfile({
+    email: authEmail,
+    password,
     username: cleanUser,
+    provider: 'local',
+    isRegister: true,
+  });
+
+  if (cloud?.profile?.is_banned) {
+    await logoutSession();
+    return { ok: false, error: 'Tài khoản này đã bị quản trị viên khóa!' };
+  }
+
+  const newAccount = {
+    accountId: cloud?.user?.id || `local_${cleanUser.toLowerCase()}_${Date.now()}`,
+    supabaseUserId: cloud?.user?.id || null,
+    username: cleanUser,
+    email: authEmail,
     password,
     provider: 'local',
     displayName: cleanUser,
@@ -103,26 +205,61 @@ export function registerLocalAccount({ username, password, confirmPassword }) {
   accounts.push(newAccount);
   writeAccounts(accounts);
   const session = saveSession(newAccount);
-  return { ok: true, isNew: true, session };
+  return { ok: true, isNew: true, session, cloudProfile: cloud?.profile || null };
 }
 
 // Đăng nhập bằng Tài khoản thường
-export function loginLocalAccount({ username, password }) {
+export async function loginLocalAccount({ username, password }) {
   const cleanUser = (username || '').trim();
   if (!cleanUser || !password) {
     return { ok: false, error: 'Vui lòng nhập đầy đủ tài khoản và mật khẩu!' };
   }
 
+  const authEmail = toAuthEmail(cleanUser);
+  const cloud = await syncSupabaseAuthAndProfile({
+    email: authEmail,
+    password,
+    username: cleanUser,
+    provider: 'local',
+    isRegister: false,
+  });
+
+  if (cloud?.profile?.is_banned) {
+    await logoutSession();
+    return { ok: false, error: 'Tài khoản này đã bị quản trị viên khóa!' };
+  }
+
   const accounts = readAccounts();
-  const found = accounts.find(
+  let found = accounts.find(
     (a) => a.provider === 'local' && a.username.toLowerCase() === cleanUser.toLowerCase()
   );
+
+  if (!found && cloud?.user) {
+    found = {
+      accountId: cloud.user.id,
+      supabaseUserId: cloud.user.id,
+      username: cleanUser,
+      email: authEmail,
+      password,
+      provider: 'local',
+      displayName: cloud.profile?.username || cleanUser,
+      createdAt: Date.now(),
+    };
+    accounts.push(found);
+    writeAccounts(accounts);
+  }
+
   if (!found || found.password !== password) {
     return { ok: false, error: 'Sai tên tài khoản hoặc mật khẩu!' };
   }
 
+  if (cloud?.user && !found.supabaseUserId) {
+    found.supabaseUserId = cloud.user.id;
+    writeAccounts(accounts);
+  }
+
   const session = saveSession(found);
-  return { ok: true, isNew: false, session };
+  return { ok: true, isNew: false, session, cloudProfile: cloud?.profile || null };
 }
 
 // Lấy danh sách tài khoản Google đã từng dùng để chọn nhanh
@@ -131,7 +268,7 @@ export function getSavedGoogleAccounts() {
 }
 
 // Đăng ký / Đăng nhập bằng Google (tài khoản mới -> vào tạo nhân vật, tài khoản cũ -> vào thẳng nhà)
-export function loginOrRegisterGoogle({ email, displayName }) {
+export async function loginOrRegisterGoogle({ email, displayName, password = '' }) {
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return { ok: false, error: 'Vui lòng nhập địa chỉ Gmail hợp lệ (VD: ban@gmail.com)!' };
@@ -140,12 +277,13 @@ export function loginOrRegisterGoogle({ email, displayName }) {
   const accounts = readAccounts();
   let found = accounts.find((a) => a.provider === 'google' && a.email === cleanEmail);
   let isNew = false;
+  const fallbackName = cleanEmail.split('@')[0];
 
   if (!found) {
     isNew = true;
-    const fallbackName = cleanEmail.split('@')[0];
     found = {
       accountId: `gg_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`,
+      supabaseUserId: null,
       username: cleanEmail,
       email: cleanEmail,
       provider: 'google',
@@ -154,6 +292,24 @@ export function loginOrRegisterGoogle({ email, displayName }) {
     };
     accounts.push(found);
     writeAccounts(accounts);
+  }
+
+  if (password) {
+    const cloud = await syncSupabaseAuthAndProfile({
+      email: cleanEmail,
+      password,
+      username: found.displayName,
+      provider: 'google',
+      isRegister: isNew,
+    });
+    if (cloud?.profile?.is_banned) {
+      await logoutSession();
+      return { ok: false, error: 'Tài khoản này đã bị quản trị viên khóa!' };
+    }
+    if (cloud?.user) {
+      found.supabaseUserId = cloud.user.id;
+      writeAccounts(accounts);
+    }
   }
 
   const session = saveSession(found);

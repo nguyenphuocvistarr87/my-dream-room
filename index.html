@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>MY DREAM ROOM - Trang Trí Phòng 3D</title>
+    <link rel="stylesheet" href="./css/style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app">
+      <!-- KHUNG HIỂN THỊ 3D -->
+      <div id="canvas-container"></div>
+
+      <!-- MÀN HÌNH ĐĂNG NHẬP / ĐĂNG KÝ GAME HOT -->
+      <section id="auth-overlay" class="auth-overlay" aria-label="Đăng nhập và Đăng ký">
+        <div class="auth-sparkles" aria-hidden="true">
+          <span class="sparkle s1">✦</span>
+          <span class="sparkle s2">★</span>
+          <span class="sparkle s3">✦</span>
+          <span class="sparkle s4">✧</span>
+          <span class="sparkle s5">★</span>
+          <span class="sparkle s6">✦</span>
+        </div>
+
+        <div class="auth-shell">
+          <!-- LOGO MY DREAM ROOM PHÁT SÁNG -->
+          <div class="auth-brand">
+            <div class="auth-logo-ring">
+              <img src="./assets/images/logo.png" alt="Logo My Dream Room" class="auth-logo-img" />
+            </div>
+            <h1 class="auth-game-title">MY DREAM ROOM</h1>
+            <p class="auth-game-tagline">✨ Kiến Tạo Căn Phòng Mơ Ước 3D ✨</p>
+          </div>
+
+          <!-- THẺ KÍNH MỜ ĐĂNG NHẬP / ĐĂNG KÝ -->
+          <div class="auth-card">
+            <div class="auth-tabs" role="tablist">
+              <button id="auth-tab-login" class="auth-tab-btn is-active" type="button">🔑 Đăng Nhập</button>
+              <button id="auth-tab-register" class="auth-tab-btn" type="button">✨ Đăng Ký</button>
+            </div>
+
+            <div id="auth-error-box" class="auth-error-box is-hidden"></div>
+
+            <!-- FORM ĐĂNG NHẬP -->
+            <form id="auth-login-form" class="auth-form" autocomplete="on">
+              <label class="auth-field">
+                <span>Tên tài khoản</span>
+                <div class="auth-input-wrap">
+                  <span class="auth-field-icon">👤</span>
+                  <input id="login-username" type="text" placeholder="Nhập tên tài khoản..." maxlength="24" required />
+                </div>
+              </label>
+
+              <label class="auth-field">
+                <span>Mật khẩu</span>
+                <div class="auth-input-wrap">
+                  <span class="auth-field-icon">🔒</span>
+                  <input id="login-password" type="password" placeholder="Nhập mật khẩu..." maxlength="32" required />
+                  <button type="button" class="auth-eye-btn" data-toggle-pw="login-password" title="Hiện/Ẩn mật khẩu">👁️</button>
+                </div>
+              </label>
+
+              <button type="submit" class="primary-btn auth-submit-btn">🎮 Đăng Nhập Ngay</button>
+            </form>
+
+            <!-- FORM ĐĂNG KÝ (CÓ QUY ĐỊNH MẬT KHẨU: 1 HOA + 1 THƯỜNG + SỐ) -->
+            <form id="auth-register-form" class="auth-form is-hidden" autocomplete="off">
+              <label class="auth-field">
+                <span>Tên tài khoản mới</span>
+                <div class="auth-input-wrap">
+                  <span class="auth-field-icon">🌟</span>
+                  <input id="reg-username" type="text" placeholder="3 - 20 ký tự (chữ, số)..." maxlength="20" required />
+                </div>
+              </label>
+
+              <label class="auth-field">
+                <span>Mật khẩu</span>
+                <div class="auth-input-wrap">
+                  <span class="auth-field-icon">🔐</span>
+                  <input id="reg-password" type="password" placeholder="Tạo mật khẩu an toàn..." maxlength="32" required />
+                  <button type="button" class="auth-eye-btn" data-toggle-pw="reg-password" title="Hiện/Ẩn mật khẩu">👁️</button>
+                </div>
+              </label>
+
+              <div class="pw-rules-box" id="pw-rules-box">
+                <div id="rule-len" class="pw-rule">○ Ít nhất 6 ký tự</div>
+                <div id="rule-upper" class="pw-rule">○ Có 1 chữ HOA (A-Z)</div>
+                <div id="rule-lower" class="pw-rule">○ Có 1 chữ thường (a-z)</div>
+                <div id="rule-num" class="pw-rule">○ Có 1 chữ số (0-9)</div>
+              </div>
+
+              <label class="auth-field">
+                <span>Nhập lại mật khẩu</span>
+                <div class="auth-input-wrap">
+                  <span class="auth-field-icon">✅</span>
+                  <input id="reg-confirm" type="password" placeholder="Nhập lại mật khẩu..." maxlength="32" required />
+                  <button type="button" class="auth-eye-btn" data-toggle-pw="reg-confirm" title="Hiện/Ẩn mật khẩu">👁️</button>
+                </div>
+              </label>
+
+              <button type="submit" class="primary-btn auth-submit-btn">🚀 Tạo Tài Khoản Mới</button>
+            </form>
+
+            <div class="auth-divider"><span>hoặc tiếp tục nhanh bằng</span></div>
+
+            <!-- NÚT ĐĂNG KÝ / ĐĂNG NHẬP BẰNG GOOGLE -->
+            <button id="btn-google-auth" class="google-auth-btn" type="button">
+              <svg class="google-g-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#EA4335" d="M12 5.04c1.68 0 3.18.58 4.37 1.71l3.27-3.27C17.66 1.63 15.08.5 12 .5 7.31.5 3.26 3.19 1.29 7.11l3.82 2.96C6.02 7.16 8.77 5.04 12 5.04z"/>
+                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.71 2.88c2.17-2 3.71-4.95 3.71-8.7z"/>
+                <path fill="#FBBC05" d="M5.11 14.93A6.94 6.94 0 0 1 4.74 12c0-1.02.18-2 .5-2.93L1.42 6.11A11.49 11.49 0 0 0 .5 12c0 1.87.45 3.64 1.24 5.21l3.37-2.28z"/>
+                <path fill="#34A853" d="M12 23.5c3.24 0 5.96-1.07 7.95-2.91l-3.71-2.88c-1.07.72-2.44 1.15-4.24 1.15-3.23 0-5.98-2.18-6.96-5.11l-3.82 2.96C3.26 20.81 7.31 23.5 12 23.5z"/>
+              </svg>
+              <span id="google-btn-text">Đăng nhập bằng Google</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- HỘP THOẠI CHỌN / ĐĂNG KÝ TÀI KHOẢN GOOGLE -->
+      <div id="google-modal" class="google-modal is-hidden" role="dialog" aria-modal="true" aria-label="Đăng nhập bằng Google">
+        <div class="google-modal-card">
+          <div class="google-modal-header">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <svg class="google-g-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#EA4335" d="M12 5.04c1.68 0 3.18.58 4.37 1.71l3.27-3.27C17.66 1.63 15.08.5 12 .5 7.31.5 3.26 3.19 1.29 7.11l3.82 2.96C6.02 7.16 8.77 5.04 12 5.04z"/>
+                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.71 2.88c2.17-2 3.71-4.95 3.71-8.7z"/>
+                <path fill="#FBBC05" d="M5.11 14.93A6.94 6.94 0 0 1 4.74 12c0-1.02.18-2 .5-2.93L1.42 6.11A11.49 11.49 0 0 0 .5 12c0 1.87.45 3.64 1.24 5.21l3.37-2.28z"/>
+                <path fill="#34A853" d="M12 23.5c3.24 0 5.96-1.07 7.95-2.91l-3.71-2.88c-1.07.72-2.44 1.15-4.24 1.15-3.23 0-5.98-2.18-6.96-5.11l-3.82 2.96C3.26 20.81 7.31 23.5 12 23.5z"/>
+              </svg>
+              <strong>Chọn tài khoản Google</strong>
+            </div>
+            <button id="btn-close-google-modal" class="drawer-close" type="button">✕</button>
+          </div>
+
+          <div id="google-saved-list" class="google-saved-list"></div>
+
+          <form id="google-email-form" class="google-email-form">
+            <label class="auth-field">
+              <span>Dùng địa chỉ Gmail mới</span>
+              <div class="auth-input-wrap">
+                <span class="auth-field-icon">📧</span>
+                <input id="google-email-input" type="email" placeholder="tenban@gmail.com" required />
+              </div>
+            </label>
+            <button type="submit" class="primary-btn auth-submit-btn">Tiếp tục với Google ➔</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- THANH TRÊN CÙNG -->
+      <header id="hud-top" class="hud-top is-hidden">
+        <div class="hud-left">
+          <div class="badge">
+            <img src="./assets/images/logo.png" alt="My Dream Room Logo" class="brand-icon" />
+            <span id="page-label" class="brand-page">TẠO NHÂN VẬT</span>
+          </div>
+
+          <!-- VÍ 2 LOẠI TIỀN: KIM CƯƠNG (FREE) & TINH THẠCH ĐA SẮC (NẠP) -->
+          <div id="wallet-bar" class="wallet-bar">
+            <div class="wallet-chip is-diamond" title="Kim cương (Miễn phí)">
+              <svg class="currency-svg" viewBox="0 0 36 36" aria-hidden="true">
+                <defs>
+                  <linearGradient id="diaTop" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#e0f7ff" />
+                    <stop offset="100%" stop-color="#38bdf8" />
+                  </linearGradient>
+                  <linearGradient id="diaBody" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#0ea5e9" />
+                    <stop offset="100%" stop-color="#0369a1" />
+                  </linearGradient>
+                </defs>
+                <polygon points="10,6 26,6 33,14 18,32 3,14" fill="url(#diaBody)" stroke="#0284c7" stroke-width="1.2" />
+                <polygon points="10,6 26,6 33,14 3,14" fill="url(#diaTop)" />
+                <polygon points="18,6 25,14 18,32 11,14" fill="#7dd3fc" opacity="0.65" />
+                <polygon points="10,6 18,6 11,14 3,14" fill="#ffffff" opacity="0.45" />
+                <polygon points="18,14 25,14 18,32" fill="#0284c7" opacity="0.45" />
+              </svg>
+              <strong id="val-diamonds" class="wallet-num">0</strong>
+            </div>
+
+            <div class="wallet-chip is-crystal" title="Tinh Thạch đa sắc (Tiền nạp)">
+              <svg class="currency-svg is-crystal-svg" viewBox="0 0 36 36" aria-hidden="true">
+                <defs>
+                  <linearGradient id="crysLeft" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#ff6ec7" />
+                    <stop offset="55%" stop-color="#a855f7" />
+                    <stop offset="100%" stop-color="#6366f1" />
+                  </linearGradient>
+                  <linearGradient id="crysRight" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#fde047" />
+                    <stop offset="50%" stop-color="#38bdf8" />
+                    <stop offset="100%" stop-color="#ec4899" />
+                  </linearGradient>
+                  <linearGradient id="crysCenter" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#ffffff" />
+                    <stop offset="45%" stop-color="#f0abfc" />
+                    <stop offset="100%" stop-color="#38bdf8" />
+                  </linearGradient>
+                </defs>
+                <polygon points="8,12 13,18 11,29 5,23" fill="url(#crysLeft)" stroke="#ffffff" stroke-width="0.9" />
+                <polygon points="28,11 31,22 25,29 23,18" fill="url(#crysRight)" stroke="#ffffff" stroke-width="0.9" />
+                <polygon points="18,3 26,14 23,31 18,34 13,31 10,14" fill="url(#crysLeft)" stroke="#ffffff" stroke-width="1.1" />
+                <polygon points="18,3 26,14 18,22 10,14" fill="url(#crysCenter)" opacity="0.92" />
+                <polygon points="18,22 26,14 23,31 18,34" fill="url(#crysRight)" opacity="0.88" />
+                <polygon points="18,3 14,14 18,22" fill="#ffffff" opacity="0.55" />
+                <path d="M29 4 L30 7 L33 8 L30 9 L29 12 L28 9 L25 8 L28 7 Z" fill="#fef08a" />
+              </svg>
+              <strong id="val-crystals" class="wallet-num">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <div id="room-top-actions" class="top-actions">
+          <button id="btn-open-themes" class="pill-btn is-hidden" type="button">🏡 Đổi giao diện</button>
+          <button id="btn-toggle-lock" class="pill-btn is-open is-hidden" type="button">🔓 Đang mở cửa</button>
+          <button id="btn-logout" class="pill-btn is-logout" type="button" title="Đăng xuất đổi tài khoản">🚪 Đăng xuất</button>
+        </div>
+      </header>
+
+      <!-- TIÊU ĐỀ GIỮA TRÊN -->
+      <div id="room-title-box" class="room-title-box is-hidden">
+        <div id="room-name" class="room-name">Phòng Chọn Nhân Vật</div>
+        <div id="room-subtitle" class="room-subtitle">10 Mẫu Nam • 10 Mẫu Nữ • Tên tối đa 12 ký tự</div>
+      </div>
+
+      <!-- THÔNG BÁO TRẠNG THÁI -->
+      <div id="visit-banner" class="visit-banner is-hidden"></div>
+
+      <!-- BƯỚC 1: MŨI TÊN QUA LẠI ĐỔI NHÂN VẬT TRÊN BỤC TRÒN -->
+      <button id="btn-char-prev" class="nav-arrow nav-left is-hidden" type="button" aria-label="Nhân vật trước">◀</button>
+      <button id="btn-char-next" class="nav-arrow nav-right is-hidden" type="button" aria-label="Nhân vật tiếp theo">▶</button>
+
+      <!-- BƯỚC 1: BẢNG ĐIỀU KHIỂN DƯỚI BỤC TRÒN -->
+      <section id="character-select-dock" class="char-stage-dock is-hidden" aria-label="Tạo nhân vật Chibi 3D">
+        <div class="char-stage-center">
+          <div class="char-gender-tabs">
+            <button id="btn-gender-male" class="char-gender-btn" type="button">👦 Nhân vật Nam</button>
+            <button id="btn-gender-female" class="char-gender-btn is-active" type="button">👧 Nhân vật Nữ</button>
+          </div>
+
+          <div id="char-preset-badge" class="char-preset-badge">1 / 10 • Công Chúa</div>
+
+          <div class="char-name-box">
+            <input
+              id="char-name-input"
+              type="text"
+              maxlength="12"
+              placeholder="Nhập tên nhân vật..."
+              autocomplete="off"
+            />
+            <span id="char-name-count" class="char-name-count">0/12</span>
+            <button id="btn-random-name" class="char-dice-btn" type="button" title="Tên ngẫu nhiên">🎲</button>
+          </div>
+        </div>
+
+        <button id="btn-confirm-character" class="primary-btn char-next-room-btn" type="button">
+          🏡 Chọn Phòng ➔
+        </button>
+      </section>
+
+      <!-- BƯỚC 2: MŨI TÊN & NÚT CHỌN PHÒNG -->
+      <button id="btn-prev" class="nav-arrow nav-left is-hidden" type="button" aria-label="Phòng trước">◀</button>
+      <button id="btn-next" class="nav-arrow nav-right is-hidden" type="button" aria-label="Phòng tiếp theo">▶</button>
+
+      <div id="select-dock" class="select-dock is-hidden">
+        <button id="btn-back-to-char" class="char-back-btn" type="button">◀ Đổi Nhân Vật</button>
+        <div id="room-dots" class="room-dots"></div>
+        <button id="btn-enter-room" class="primary-btn char-next-room-btn" type="button">Vào Game</button>
+      </div>
+
+      <!-- THANH ĐIỀU KHIỂN KHI ĐẶT HOẶC CHỌN VẬT DỤNG 3D -->
+      <div id="placement-bar" class="room-dock is-hidden" style="bottom: 72px; z-index: 26;">
+        <span id="placement-label" style="font-size:12px;font-weight:800;color:#4a3b5c;padding:0 6px;">Đang chọn đồ</span>
+        <button id="btn-item-rotate" class="dock-btn" type="button">🔄 Xoay</button>
+        <button id="btn-item-confirm" class="dock-btn is-active" type="button">✅ Đặt xuống</button>
+        <button id="btn-item-delete" class="dock-btn is-hidden" type="button" style="background:#fee2e2;color:#b91c1c;">🗑️ Cất đi</button>
+        <button id="btn-item-cancel" class="dock-btn" type="button">✕</button>
+      </div>
+
+      <!-- BƯỚC 3: THANH CÔNG CỤ TRONG PHÒNG -->
+      <nav id="room-dock" class="room-dock is-hidden" aria-label="Thanh công cụ phòng">
+        <button id="btn-open-chat" class="dock-btn" type="button">💬 Chat</button>
+        <button id="btn-open-shop" class="dock-btn" type="button">🛍️ Shop</button>
+        <button id="btn-open-wardrobe" class="dock-btn" type="button">🎒 Tủ đồ</button>
+        <button id="btn-open-friends" class="dock-btn" type="button">👥 Bạn bè</button>
+        <button id="btn-open-tasks" class="dock-btn" type="button">🎁 Nhiệm vụ</button>
+        <button id="btn-go-home" class="dock-btn is-home is-hidden" type="button">🏠 Về nhà</button>
+      </nav>
+
+      <!-- NGĂN KÉO SHOP -->
+      <aside id="shop-drawer" class="drawer drawer-shop is-hidden" aria-label="Cửa hàng nội thất">
+        <div class="drawer-header">
+          <strong>🛍️ Cửa Hàng Trang Trí (Đang bật chọn đồ)</strong>
+          <button class="drawer-close" data-close-drawer type="button">✕</button>
+        </div>
+        <div id="shop-tabs" class="shop-tabs"></div>
+        <div id="decor-subbar" class="decor-subbar is-hidden"></div>
+        <div id="shop-content" class="shop-row"></div>
+        <div class="shop-pagination">
+          <button id="shop-prev-page" class="page-btn" type="button">◀ Trước</button>
+          <span id="shop-page-indicator" class="page-indicator">Trang 1 / 1</span>
+          <button id="shop-next-page" class="page-btn" type="button">Sau ▶</button>
+        </div>
+      </aside>
+
+      <!-- NGĂN KÉO TỦ ĐỒ ĐÃ MUA -->
+      <aside id="wardrobe-drawer" class="drawer drawer-shop is-hidden" aria-label="Tủ đồ đã mua">
+        <div class="drawer-header">
+          <strong>🎒 Tủ Đồ Đã Mua (Chạm đồ trong phòng để di chuyển)</strong>
+          <button class="drawer-close" data-close-drawer type="button">✕</button>
+        </div>
+        <div id="wardrobe-tabs" class="shop-tabs"></div>
+        <div id="wardrobe-content" class="shop-row"></div>
+        <div class="shop-pagination">
+          <button id="wardrobe-prev-page" class="page-btn" type="button">◀ Trước</button>
+          <span id="wardrobe-page-indicator" class="page-indicator">Trang 1 / 1</span>
+          <button id="wardrobe-next-page" class="page-btn" type="button">Sau ▶</button>
+        </div>
+      </aside>
+
+      <!-- NGĂN KÉO NHÀ BẠN BÈ -->
+      <aside id="friends-drawer" class="drawer drawer-friends is-hidden" aria-label="Danh sách bạn bè">
+        <div class="drawer-header">
+          <strong>👥 Nhà Bạn Bè</strong>
+          <button class="drawer-close" data-close-drawer type="button">✕</button>
+        </div>
+        <div id="friends-list" class="drawer-body friends-list"></div>
+        <button id="btn-friends-scroll" class="scroll-more-btn" type="button">▼ Kéo xuống xem thêm bạn bè</button>
+      </aside>
+
+      <!-- NGĂN KÉO ĐỔI GIAO DIỆN PHÒNG -->
+      <aside id="themes-drawer" class="drawer drawer-friends is-hidden" aria-label="Đổi giao diện phòng">
+        <div class="drawer-header">
+          <strong>🏡 Giao Diện Phòng</strong>
+          <button class="drawer-close" data-close-drawer type="button">✕</button>
+        </div>
+        <div id="themes-list" class="drawer-body friends-list"></div>
+        <button id="btn-reset-account" class="scroll-more-btn" type="button">🔄 Chơi lại từ đầu (Tài khoản hiện tại)</button>
+      </aside>
+
+      <!-- NGĂN KÉO NHIỆM VỤ -->
+      <aside id="tasks-drawer" class="drawer drawer-tasks is-hidden" aria-label="Nhiệm vụ nhận kim cương">
+        <div class="drawer-header">
+          <strong>🎁 Nhiệm Vụ &amp; Mã Mời</strong>
+          <button class="drawer-close" data-close-drawer type="button">✕</button>
+        </div>
+        <div id="tasks-body" class="drawer-body"></div>
+      </aside>
+
+      <!-- NGĂN KÉO CHAT -->
+      <aside id="chat-drawer" class="drawer drawer-chat is-hidden" aria-label="Kênh trò chuyện">
+        <div class="drawer-header">
+          <div class="chat-tabs">
+            <button class="tab-btn is-active" data-chat-tab="global" type="button">🌍 Cộng đồng</button>
+            <button class="tab-btn" data-chat-tab="room" type="button">🏠 Trong phòng</button>
+          </div>
+          <button class="drawer-close" data-close-drawer type="button">✕</button>
+        </div>
+        <div id="chat-messages" class="chat-messages"></div>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" type="text" placeholder="Nhập tin nhắn..." maxlength="120" />
+          <button type="submit" class="chat-send-btn">Gửi</button>
+        </form>
+      </aside>
+    </div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

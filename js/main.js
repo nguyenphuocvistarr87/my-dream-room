@@ -234,7 +234,7 @@ async function isCharacterNameTaken(name, excludeUserId = null) {
     const { data, error } = await supabase
       .from('profiles')
       .select('id, character_name, character_data')
-      .or(`character_name.ilike.${clean},character_data->>name.ilike.${clean}`)
+      .ilike('character_name', clean)
       .limit(10);
 
     if (error || !Array.isArray(data)) return false;
@@ -345,7 +345,29 @@ async function searchPlayersToAdd(keyword) {
     const byUsername = await supabase
       .from('profiles')
       .select('id, username, character_name, character_data')
-      .ilike('username', `%${q}\%`) .neq('id', myUid) .limit(10);  if (byCharName.error && byUsername.error) { console.error('Search friends error:', byCharName.error, byUsername.error); showBanner('Không thể tìm kiếm người chơi lúc này.', true); return; }  const merged = new Map(); [...(byCharName.data \vert{}\vert{} []), ...(byUsername.data \vert{}\vert{} [])].forEach((p) => { if (p?.id) merged.set(p.id, p); });  searchFriendResults = Array.from(merged.values()).map((p) => ({ id: p.id, charName: p.character_name \vert{}\vert{} p.character_data?.name \vert{}\vert{} p.username \vert{}\vert{} 'Người chơi', username: p.username \vert{}\vert{} '', }));  if (searchFriendResults.length === 0) { showBanner(`Không tìm thấy người chơi nào khớp "${q}".`);
+      .ilike('username', `%${q}%`)
+      .neq('id', myUid)
+      .limit(10);
+
+    if (byCharName.error && byUsername.error) {
+      console.error('Search friends error:', byCharName.error, byUsername.error);
+      showBanner('Không thể tìm kiếm người chơi lúc này.', true);
+      return;
+    }
+
+    const merged = new Map();
+    [...(byCharName.data || []), ...(byUsername.data || [])].forEach((p) => {
+      if (p?.id) merged.set(p.id, p);
+    });
+
+    searchFriendResults = Array.from(merged.values()).map((p) => ({
+      id: p.id,
+      charName: p.character_name || p.character_data?.name || p.username || 'Người chơi',
+      username: p.username || '',
+    }));
+
+    if (searchFriendResults.length === 0) {
+      showBanner(`Không tìm thấy người chơi nào khớp "${q}".`);
     }
     renderFriendsList();
   } catch (err) {

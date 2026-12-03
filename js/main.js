@@ -369,17 +369,17 @@ async function sendFriendRequest(targetUserId) {
   });
 
   if (error) {
-    showBanner('Đã gửi lời mời hoặc đang chờ phản hồi.', true);
+    showBanner('Lời mời đã được gửi trước đó hoặc đang chờ phản hồi!', true);
     return;
   }
 
   pendingOutgoingIds.add(targetUserId);
-  showBanner('Đã gửi lời mời kết bạn!');
+  showBanner('Đã gửi lời mời kết bạn — chờ người kia chấp nhận!');
   await loadFriendsDataFromCloud();
   renderFriendsList();
 }
 
-async function acceptFriendRequest(friendshipId) {
+async function acceptFriendRequest(friendshipId, requesterName = 'Người chơi') {
   const { error } = await supabase
     .from('friendships')
     .update({ status: 'accepted' })
@@ -390,7 +390,23 @@ async function acceptFriendRequest(friendshipId) {
     return;
   }
 
-  showBanner('Đã trở thành bạn bè!');
+  showBanner(`🎉 Bạn và ${requesterName} đã trở thành bạn bè!`);
+  await loadFriendsDataFromCloud();
+  renderFriendsList();
+}
+
+async function declineFriendRequest(friendshipId) {
+  const { error } = await supabase
+    .from('friendships')
+    .delete()
+    .eq('id', friendshipId);
+
+  if (error) {
+    showBanner('Không thể từ chối lời mời lúc này.', true);
+    return;
+  }
+
+  showBanner('Đã từ chối lời mời kết bạn.');
   await loadFriendsDataFromCloud();
   renderFriendsList();
 }
@@ -463,8 +479,17 @@ function subscribeRealtimeSocial() {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'friendships' },
-      async () => {
+      async (payload) => {
+        const prevIncomingIds = new Set(pendingIncomingRequests.map((x) => x.friendshipId));
         await loadFriendsDataFromCloud();
+
+        const newIncoming = pendingIncomingRequests.find(
+          (req) => !prevIncomingIds.has(req.friendshipId)
+        );
+        if (newIncoming && payload?.eventType === 'INSERT') {
+          showBanner(`📩 ${newIncoming.charName} gửi lời mời kết bạn! Vào "Bạn bè" để đồng ý.`);
+        }
+
         if (!friendsDrawerEl.classList.contains('is-hidden')) {
           renderFriendsList();
         }
@@ -824,7 +849,11 @@ async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
     const activeIdx = rooms.findIndex((r) => r.id === playerState.roomLock.activeThemeId);
     if (activeIdx >= 0) setActiveIndex(activeIdx);
     openRoomWithTheme(rooms[getActiveIndex()] || rooms[0]);
-    showBanner(`Chào mừng ${playerState.character.name} trở về nhà!`);
+    if (pendingIncomingRequests.length > 0) {
+      showBanner(`📩 Bạn có ${pendingIncomingRequests.length} lời mời kết bạn! Mở "Bạn bè" để đồng ý.`);
+    } else {
+      showBanner(`Chào mừng ${playerState.character.name} trở về nhà!`);
+    }
   } else if (playerState.character.isCreated) {
     openRoomSelectionStep();
   } else {
@@ -1317,7 +1346,7 @@ function renderFriendsList() {
           <span>${p.username ? `@${p.username}` : 'Người chơi'}</span>
         </div>
         <button type="button" class="friend-visit-btn" ${isFriend || isPending ? 'disabled' : ''}>
-          ${isFriend ? 'Đã là bạn' : isPending ? 'Đã gửi' : '+ Kết bạn'}
+          ${isFriend ? 'Đã là bạn' : isPending ? '⏳ Đã gửi' : '+ Kết bạn'}
         </button>
       `;
       const btn = row.querySelector('button');
@@ -1331,7 +1360,7 @@ function renderFriendsList() {
   if (pendingIncomingRequests.length > 0) {
     const reqTitle = document.createElement('div');
     reqTitle.style.cssText = 'font-size:11px;font-weight:800;color:#d97706;margin:8px 0 4px;';
-    reqTitle.textContent = `📩 Lời mời kết bạn (${pendingIncomingRequests.length})`;
+    reqTitle.textContent = `📩 Lời mời kết bạn chờ xác nhận (${pendingIncomingRequests.length})`;
     friendsListEl.appendChild(reqTitle);
 
     pendingIncomingRequests.forEach((req) => {
@@ -1342,9 +1371,17 @@ function renderFriendsList() {
           <strong>${req.charName}</strong>
           <span>Muốn kết bạn với bạn</span>
         </div>
-        <button type="button" class="friend-visit-btn">Đồng ý</button>
+        <div style="display:flex;gap:4px;">
+          <button type="button" class="friend-visit-btn" data-accept="1">Đồng ý</button>
+          <button type="button" class="friend-visit-btn" data-decline="1" style="background:#fee2e2;color:#b91c1c;">Từ chối</button>
+        </div>
       `;
-      row.querySelector('button').addEventListener('click', () => acceptFriendRequest(req.friendshipId));
+      row.querySelector('[data-accept]')?.addEventListener('click', () =>
+        acceptFriendRequest(req.friendshipId, req.charName)
+      );
+      row.querySelector('[data-decline]')?.addEventListener('click', () =>
+        declineFriendRequest(req.friendshipId)
+      );
       friendsListEl.appendChild(row);
     });
   }

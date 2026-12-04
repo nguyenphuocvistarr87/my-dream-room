@@ -50,9 +50,8 @@ export function getCurrentSession() {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const session = JSON.parse(raw);
-    const accounts = readAccounts();
-    const exists = accounts.find((a) => a.accountId === session.accountId);
-    return exists ? session : null;
+    if (!session?.supabaseUserId) return null;
+    return session;
   } catch {
     return null;
   }
@@ -60,8 +59,8 @@ export function getCurrentSession() {
 
 function saveSession(account) {
   const session = {
-    accountId: account.accountId,
-    supabaseUserId: account.supabaseUserId || null,
+    accountId: account.supabaseUserId || account.accountId,
+    supabaseUserId: account.supabaseUserId,
     username: account.username,
     email: account.email || '',
     provider: account.provider,
@@ -82,7 +81,9 @@ export async function logoutSession() {
 }
 
 async function syncSupabaseAuthAndProfile({ email, password, username, provider = 'local', isRegister = false }) {
-  if (!email || !password) return null;
+  if (!email || !password) {
+    return { ok: false, error: 'Thiếu thông tin tài khoản hoặc mật khẩu!' };
+  }
 
   try {
     let authRes;
@@ -97,21 +98,25 @@ async function syncSupabaseAuthAndProfile({ email, password, username, provider 
           },
         },
       });
-      // Nếu email đã tồn tại trên Supabase thì thử đăng nhập luôn
-      if (authRes.error && /already registered/i.test(authRes.error.message)) {
-        authRes = await supabase.auth.signInWithPassword({ email, password });
+      if (authRes.error) {
+        if (/already registered/i.test(authRes.error.message)) {
+          return { ok: false, error: 'Tên tài khoản này đã có người đăng ký, vui lòng chọn tên khác!' };
+        }
+        return { ok: false, error: `Lỗi đăng ký máy chủ: ${authRes.error.message}` };
       }
     } else {
       authRes = await supabase.auth.signInWithPassword({ email, password });
+      if (authRes.error) {
+        return { ok: false, error: 'Sai tên tài khoản hoặc mật khẩu (hoặc tài khoản chưa được đăng ký)!' };
+      }
     }
 
-    if (authRes?.error || !authRes?.data?.user) {
-      return null;
+    const user = authRes?.data?.user;
+    if (!user) {
+      return { ok: false, error: 'Không nhận được phiên đăng nhập từ máy chủ!' };
     }
 
-    const user = authRes.data.user;
     let profile = await getCurrentProfile();
-
     if (!profile) {
       const { data: created } = await supabase
         .from('profiles')
@@ -133,9 +138,9 @@ async function syncSupabaseAuthAndProfile({ email, password, username, provider 
       localStorage.setItem(CLOUD_PROFILE_KEY, JSON.stringify(profile));
     }
 
-    return { user, profile };
-  } catch {
-    return null;
+    return { ok: true, user, profile };
+  } catch (err) {
+    return { ok: false, error: `Lỗi kết nối máy chủ: ${err?.message || 'Vui lòng thử lại!'}` };
   }
 }
 
@@ -148,7 +153,7 @@ export function getCachedCloudProfile() {
   }
 }
 
-// Đăng ký bằng Tài khoản thường
+// Đăng ký bằng Tài khoản thường (bắt buộc lưu lên Supabase)
 export async function registerLocalAccount({ username, password, confirmPassword }) {
   const cleanUser = (username || '').trim();
   if (cleanUser.length < 3 || cleanUser.length > 20) {
@@ -169,14 +174,6 @@ export async function registerLocalAccount({ username, password, confirmPassword
     return { ok: false, error: 'Mật khẩu nhập lại không khớp!' };
   }
 
-  const accounts = readAccounts();
-  const duplicate = accounts.find(
-    (a) => a.provider === 'local' && a.username.toLowerCase() === cleanUser.toLowerCase()
-  );
-  if (duplicate) {
-    return { ok: false, error: 'Tên tài khoản này đã tồn tại, hãy chọn tên khác!' };
-  }
-
   const authEmail = toAuthEmail(cleanUser);
   const cloud = await syncSupabaseAuthAndProfile({
     email: authEmail,
@@ -186,17 +183,21 @@ export async function registerLocalAccount({ username, password, confirmPassword
     isRegister: true,
   });
 
-  if (cloud?.profile?.is_banned) {
+  if (!cloud.ok) {
+    return { ok: false, error: cloud.error };
+  }
+
+  if (cloud.profile?.is_banned) {
     await logoutSession();
     return { ok: false, error: 'Tài khoản này đã bị quản trị viên khóa!' };
   }
 
+  const accounts = readAccounts().filter((a) => a.accountId !== cloud.user.id);
   const newAccount = {
-    accountId: cloud?.user?.id || `local_${cleanUser.toLowerCase()}_${Date.now()}`,
-    supabaseUserId: cloud?.user?.id || null,
+    accountId: cloud.user.id,
+    supabaseUserId: cloud.user.id,
     username: cleanUser,
     email: authEmail,
-    password,
     provider: 'local',
     displayName: cleanUser,
     createdAt: Date.now(),
@@ -205,10 +206,10 @@ export async function registerLocalAccount({ username, password, confirmPassword
   accounts.push(newAccount);
   writeAccounts(accounts);
   const session = saveSession(newAccount);
-  return { ok: true, isNew: true, session, cloudProfile: cloud?.profile || null };
+  return { ok: true, isNew: true, session, cloudProfile: cloud.profile || null };
 }
 
-// Đăng nhập bằng Tài khoản thường
+// Đăng nhập bằng Tài khoản thường (xác thực trực tiếp trên Supabase)
 export async function loginLocalAccount({ username, password }) {
   const cleanUser = (username || '').trim();
   if (!cleanUser || !password) {
@@ -224,42 +225,30 @@ export async function loginLocalAccount({ username, password }) {
     isRegister: false,
   });
 
-  if (cloud?.profile?.is_banned) {
+  if (!cloud.ok) {
+    return { ok: false, error: cloud.error };
+  }
+
+  if (cloud.profile?.is_banned) {
     await logoutSession();
     return { ok: false, error: 'Tài khoản này đã bị quản trị viên khóa!' };
   }
 
-  const accounts = readAccounts();
-  let found = accounts.find(
-    (a) => a.provider === 'local' && a.username.toLowerCase() === cleanUser.toLowerCase()
-  );
-
-  if (!found && cloud?.user) {
-    found = {
-      accountId: cloud.user.id,
-      supabaseUserId: cloud.user.id,
-      username: cleanUser,
-      email: authEmail,
-      password,
-      provider: 'local',
-      displayName: cloud.profile?.username || cleanUser,
-      createdAt: Date.now(),
-    };
-    accounts.push(found);
-    writeAccounts(accounts);
-  }
-
-  if (!found || found.password !== password) {
-    return { ok: false, error: 'Sai tên tài khoản hoặc mật khẩu!' };
-  }
-
-  if (cloud?.user && !found.supabaseUserId) {
-    found.supabaseUserId = cloud.user.id;
-    writeAccounts(accounts);
-  }
+  const accounts = readAccounts().filter((a) => a.accountId !== cloud.user.id);
+  const found = {
+    accountId: cloud.user.id,
+    supabaseUserId: cloud.user.id,
+    username: cleanUser,
+    email: authEmail,
+    provider: 'local',
+    displayName: cloud.profile?.username || cleanUser,
+    createdAt: Date.now(),
+  };
+  accounts.push(found);
+  writeAccounts(accounts);
 
   const session = saveSession(found);
-  return { ok: true, isNew: false, session, cloudProfile: cloud?.profile || null };
+  return { ok: true, isNew: false, session, cloudProfile: cloud.profile || null };
 }
 
 // Lấy danh sách tài khoản Google đã từng dùng để chọn nhanh
@@ -267,7 +256,7 @@ export function getSavedGoogleAccounts() {
   return readAccounts().filter((a) => a.provider === 'google');
 }
 
-// Đăng ký / Đăng nhập bằng Google (tài khoản mới -> vào tạo nhân vật, tài khoản cũ -> vào thẳng nhà)
+// Đăng ký / Đăng nhập bằng Google
 export async function loginOrRegisterGoogle({ email, displayName, password = '' }) {
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -302,12 +291,13 @@ export async function loginOrRegisterGoogle({ email, displayName, password = '' 
       provider: 'google',
       isRegister: isNew,
     });
-    if (cloud?.profile?.is_banned) {
+    if (cloud.ok && cloud.profile?.is_banned) {
       await logoutSession();
       return { ok: false, error: 'Tài khoản này đã bị quản trị viên khóa!' };
     }
-    if (cloud?.user) {
+    if (cloud.ok && cloud.user) {
       found.supabaseUserId = cloud.user.id;
+      found.accountId = cloud.user.id;
       writeAccounts(accounts);
     }
   }

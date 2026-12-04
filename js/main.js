@@ -248,6 +248,20 @@ function getActiveChatChannel() {
   return myUid ? `room:${myUid}` : 'room:my_room';
 }
 
+function updateFriendsButtonBadge() {
+  if (!btnOpenFriends) return;
+  const count = pendingIncomingRequests.length;
+  if (count > 0) {
+    btnOpenFriends.innerHTML = `👥 Bạn bè <span style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:4px;border-radius:999px;background:#ef4444;color:#ffffff;font-size:11px;font-weight:800;box-shadow:0 2px 6px rgba(239,68,68,0.45);">${count}</span>`;
+    btnOpenFriends.style.background = '#fef2f2';
+    btnOpenFriends.style.borderColor = '#fecaca';
+  } else {
+    btnOpenFriends.textContent = '👥 Bạn bè';
+    btnOpenFriends.style.background = '';
+    btnOpenFriends.style.borderColor = '';
+  }
+}
+
 async function isCharacterNameTaken(name, excludeUserId = null) {
   const clean = String(name || '').trim();
   if (!clean) return false;
@@ -267,14 +281,6 @@ async function isCharacterNameTaken(name, excludeUserId = null) {
   } catch {
     return false;
   }
-}
-
-function updateFriendsButtonBadge() {
-  if (!btnOpenFriends) return;
-  const count = pendingIncomingRequests.length;
-  btnOpenFriends.textContent = count > 0 ? `👥 Bạn bè (${count})` : '👥 Bạn bè';
-  btnOpenFriends.style.background = count > 0 ? '#fef3c7' : '';
-  btnOpenFriends.style.color = count > 0 ? '#b45309' : '';
 }
 
 async function loadFriendsDataFromCloud() {
@@ -310,7 +316,7 @@ async function loadFriendsDataFromCloud() {
     if (otherIds.size > 0) {
       const { data: profs } = await supabase
         .from('profiles')
-        .select('id, username, character_name, character_data, room_data')
+        .select('id, username, character_name, character_data, room_lock, room_data')
         .in('id', Array.from(otherIds));
 
       (profs || []).forEach((p) => {
@@ -326,10 +332,18 @@ async function loadFriendsDataFromCloud() {
       const isRequester = r.requester_id === myUid;
       const otherId = isRequester ? r.addressee_id : r.requester_id;
       const prof = profileMap.get(otherId) || {};
-      const roomData = prof.room_data || {};
-      const themeId = roomData.roomLock?.activeThemeId || roomData.room?.roomId || 'spring';
+      const rawRoomData = prof.room_data || {};
+      const roomObj = rawRoomData.room && typeof rawRoomData.room === 'object' ? rawRoomData.room : rawRoomData;
+      const lockObj = prof.room_lock || rawRoomData.roomLock || {};
+
+      const themeId = lockObj.activeThemeId || lockObj.selectedRoomId || roomObj.roomId || 'spring';
       const roomIdx = Math.max(0, rooms.findIndex((rm) => rm.id === themeId));
       const charName = prof.character_name || prof.character_data?.name || prof.username || 'Người chơi';
+      const placedItems = Array.isArray(roomObj.placedItems)
+        ? roomObj.placedItems
+        : Array.isArray(rawRoomData.placedItems)
+          ? rawRoomData.placedItems
+          : [];
 
       if (r.status === 'accepted') {
         accepted.push({
@@ -338,10 +352,10 @@ async function loadFriendsDataFromCloud() {
           name: `Nhà ${charName}`,
           charName,
           roomIndex: roomIdx,
-          isLocked: Boolean(roomData.room?.isDoorLocked),
-          wallColor: roomData.room?.wallColor || '#fff5f8',
-          tileColor: roomData.room?.tileColor || '#ffffff',
-          placedItems: Array.isArray(roomData.room?.placedItems) ? roomData.room.placedItems : [],
+          isLocked: Boolean(roomObj.isDoorLocked),
+          wallColor: roomObj.wallColor || '#fff5f8',
+          tileColor: roomObj.tileColor || '#ffffff',
+          placedItems,
           characterData: prof.character_data || null,
         });
       } else if (r.status === 'pending') {
@@ -503,6 +517,11 @@ function subscribeRealtimeSocial() {
     supabase.removeChannel(realtimeChannel);
     realtimeChannel = null;
   }
+  if (subscribeRealtimeSocial._pollTimer) {
+    clearInterval(subscribeRealtimeSocial._pollTimer);
+    subscribeRealtimeSocial._pollTimer = null;
+  }
+
   const myUid = getMyAuthUid();
   if (!myUid) return;
 
@@ -559,10 +578,28 @@ function subscribeRealtimeSocial() {
       }
     )
     .subscribe();
+
+  // Tự đồng bộ lời mời kết bạn mỗi 5 giây để không bị lỡ thông báo nếu rớt Realtime
+  subscribeRealtimeSocial._pollTimer = setInterval(async () => {
+    if (!getMyAuthUid() || appStage === 'auth') return;
+    const prevIncomingIds = new Set(pendingIncomingRequests.map((x) => x.friendshipId));
+    await loadFriendsDataFromCloud();
+    const newIncoming = pendingIncomingRequests.find(
+      (req) => !prevIncomingIds.has(req.friendshipId)
+    );
+    if (newIncoming) {
+      showBanner(`📩 ${newIncoming.charName} vừa gửi lời mời kết bạn! Mở "Bạn bè" để đồng ý.`);
+    }
+    if (!friendsDrawerEl.classList.contains('is-hidden')) {
+      renderFriendsList();
+    }
+  }, 5000);
 }
 
-// Nhân vật chính trong phòng (Bước 2 & Bước 3)
+// Nhân vật chính của người chơi & nhân vật chủ nhà khi đi thăm bạn
 const chibi = createChibiCharacter();
+const friendChibi = createChibiCharacter();
+friendChibi.setVisible(false);
 
 // ===== HÀNG NHÂN VẬT CHỜ LƯỚT MƯỢT LÊN BỤC TRÒN (BƯỚC 1) =====
 const CHAR_SCREEN_RIGHT = new THREE.Vector3(1, 0, -1).normalize();
@@ -711,14 +748,20 @@ function syncPlacementBar() {
 }
 
 itemManager.onChange(() => {
-  playerState.room.placedItems = itemManager.exportPlacedRecords();
   sharedDecorGroup.add(chibi.group);
+  if (visitingFriend && friendChibi.group.visible) {
+    sharedDecorGroup.add(friendChibi.group);
+  }
   chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
   chibi.ensureNotStuck();
-  persistState(true);
-  syncPlacementBar();
-  if (!wardrobeDrawerEl.classList.contains('is-hidden')) {
-    renderWardrobePage();
+
+  if (!visitingFriend) {
+    playerState.room.placedItems = itemManager.exportPlacedRecords();
+    persistState(true);
+    syncPlacementBar();
+    if (!wardrobeDrawerEl.classList.contains('is-hidden')) {
+      renderWardrobePage();
+    }
   }
 });
 
@@ -753,7 +796,7 @@ function showBanner(msg, isError = false) {
     if (!visitingFriend || !visitingFriend.isLocked) {
       visitBannerEl.classList.add('is-hidden');
     }
-  }, 2400);
+  }, 3200);
 }
 
 function canAfford(currency, price) {
@@ -863,9 +906,11 @@ function openAuthScreen() {
   onlineFriends = [];
   pendingIncomingRequests = [];
   pendingOutgoingIds = new Set();
+  updateFriendsButtonBadge();
 
   charCarouselGroup.visible = false;
   chibi.setVisible(false);
+  friendChibi.setVisible(false);
   itemManager.syncFromPlacedList([]);
   itemManager.setEditMode(false);
 
@@ -996,6 +1041,7 @@ function openCharacterCreationStep() {
   enterCharacterStage();
 
   chibi.setVisible(false);
+  friendChibi.setVisible(false);
   charCarouselGroup.visible = true;
   applyCarouselGenderPresets(true);
 
@@ -1023,6 +1069,7 @@ function openCharacterCreationStep() {
 function openRoomSelectionStep() {
   appStage = 'select_room';
   charCarouselGroup.visible = false;
+  friendChibi.setVisible(false);
   exitRoom();
 
   const chosenPreset = getCharacterPresetById(playerState.character.presetId);
@@ -1589,6 +1636,7 @@ function renderThemesList() {
 function openRoomWithTheme(themeObj) {
   appStage = 'in_room';
   charCarouselGroup.visible = false;
+  friendChibi.setVisible(false);
   visitingFriend = null;
   playerState.roomLock.activeThemeId = themeObj.id;
   if (!playerState.roomLock.isLockedForever) {
@@ -1643,26 +1691,82 @@ function openRoomWithTheme(themeObj) {
   syncLockButton();
 }
 
-function visitFriendRoom(friend) {
+async function visitFriendRoom(friend) {
   closeAllDrawers();
   appStage = 'in_room';
   charCarouselGroup.visible = false;
-  visitingFriend = friend;
-  setActiveIndex(friend.roomIndex);
-  enterRoom();
-  setActiveRoomWallColor(friend.wallColor);
-  setActiveRoomTileColor(friend.tileColor);
-  setActiveRoomLocked(friend.isLocked);
-  itemManager.setEditMode(false);
-  itemManager.syncFromPlacedList(friend.placedItems || []);
 
+  // Tải dữ liệu phòng mới nhất của bạn bè trực tiếp từ Supabase
+  let latestFriend = { ...friend };
+  if (friend.ownerId) {
+    try {
+      const { data: freshProf } = await supabase
+        .from('profiles')
+        .select('id, username, character_name, character_data, room_lock, room_data')
+        .eq('id', friend.ownerId)
+        .maybeSingle();
+
+      if (freshProf) {
+        const rawRoomData = freshProf.room_data || {};
+        const roomObj = rawRoomData.room && typeof rawRoomData.room === 'object' ? rawRoomData.room : rawRoomData;
+        const lockObj = freshProf.room_lock || rawRoomData.roomLock || {};
+        const themeId = lockObj.activeThemeId || lockObj.selectedRoomId || roomObj.roomId || 'spring';
+        const roomIdx = Math.max(0, rooms.findIndex((rm) => rm.id === themeId));
+        const charName = freshProf.character_name || freshProf.character_data?.name || freshProf.username || friend.charName;
+        const placedItems = Array.isArray(roomObj.placedItems)
+          ? roomObj.placedItems
+          : Array.isArray(rawRoomData.placedItems)
+            ? rawRoomData.placedItems
+            : [];
+
+        latestFriend = {
+          ...latestFriend,
+          name: `Nhà ${charName}`,
+          charName,
+          roomIndex: roomIdx,
+          isLocked: Boolean(roomObj.isDoorLocked),
+          wallColor: roomObj.wallColor || latestFriend.wallColor,
+          tileColor: roomObj.tileColor || latestFriend.tileColor,
+          placedItems,
+          characterData: freshProf.character_data || latestFriend.characterData,
+        };
+      }
+    } catch {
+      // Dùng dữ liệu đã tải trước đó nếu mạng chậm
+    }
+  }
+
+  visitingFriend = latestFriend;
+  setActiveIndex(latestFriend.roomIndex);
+  enterRoom();
+  setActiveRoomWallColor(latestFriend.wallColor);
+  setActiveRoomTileColor(latestFriend.tileColor);
+  setActiveRoomLocked(latestFriend.isLocked);
+  itemManager.setEditMode(false);
+  itemManager.syncFromPlacedList(latestFriend.placedItems || []);
+
+  // Hiển thị nhân vật chủ nhà (bạn bè) đứng đón khách trong phòng
+  const hostPreset = getCharacterPresetById(latestFriend.characterData?.presetId);
+  friendChibi.setShowcaseMode(false);
+  friendChibi.group.scale.set(1, 1, 1);
+  friendChibi.applyPreset(hostPreset);
+  friendChibi.setName(latestFriend.charName || 'Chủ nhà');
+  friendChibi.setNameVisible(true);
+  friendChibi.setPosition(-0.45, -0.35, 0);
+  friendChibi.setRotationY(Math.PI * 0.25);
+  friendChibi.setVisible(true);
+  sharedDecorGroup.add(friendChibi.group);
+  friendChibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
+  friendChibi.ensureNotStuck();
+
+  // Hiển thị nhân vật của mình
   chibi.setShowcaseMode(false);
   chibi.group.scale.set(1, 1, 1);
   chibi.setNameVisible(true);
   sharedDecorGroup.add(chibi.group);
   chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
   chibi.setVisible(true);
-  if (friend.isLocked) {
+  if (latestFriend.isLocked) {
     chibi.setPosition(ROOM_SIZE / 2 - GRID_CONFIG.cellSize, ROOM_SIZE / 2 + 0.35, -0.14);
   } else {
     chibi.setPosition(ROOM_SIZE / 2 - GRID_CONFIG.cellSize, ROOM_SIZE / 2 - 0.8, 0);
@@ -1671,15 +1775,16 @@ function visitFriendRoom(friend) {
   syncPlacementBar();
 
   pageLabelEl.textContent = 'THĂM NHÀ BẠN';
-  roomNameEl.textContent = friend.name;
-  roomSubtitleEl.textContent = friend.isLocked ? '🔒 Cửa đang khép kín' : '🔓 Cửa đang mở đón khách';
+  roomNameEl.textContent = latestFriend.name;
+  roomSubtitleEl.textContent = latestFriend.isLocked ? '🔒 Cửa đang khép kín' : '🔓 Cửa đang mở đón khách';
 
+  btnOpenThemes.classList.add('is-hidden');
   btnToggleLock.classList.add('is-hidden');
   btnOpenShop.classList.add('is-hidden');
   btnOpenWardrobe.classList.add('is-hidden');
   btnGoHome.classList.remove('is-hidden');
 
-  if (friend.isLocked) {
+  if (latestFriend.isLocked) {
     visitBannerEl.textContent = '🔒 Bạn bè đang khóa cửa — bạn chỉ có thể đứng chờ ở bậc thang!';
     visitBannerEl.style.background = 'rgba(255, 240, 242, 0.96)';
     visitBannerEl.style.color = '#b91c1c';
@@ -1817,6 +1922,10 @@ btnLogout.addEventListener('click', async () => {
   if (realtimeChannel) {
     supabase.removeChannel(realtimeChannel);
     realtimeChannel = null;
+  }
+  if (subscribeRealtimeSocial._pollTimer) {
+    clearInterval(subscribeRealtimeSocial._pollTimer);
+    subscribeRealtimeSocial._pollTimer = null;
   }
   await logoutSession();
   currentSession = null;
@@ -2137,6 +2246,7 @@ function animate() {
   updateScene(elapsed);
   updateCharCarousel(dt, elapsed);
   chibi.update(dt, elapsed);
+  friendChibi.update(dt, elapsed);
   controls.update();
   renderer.render(scene, camera);
 }

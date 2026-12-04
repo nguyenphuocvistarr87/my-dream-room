@@ -269,17 +269,36 @@ async function isCharacterNameTaken(name, excludeUserId = null) {
   }
 }
 
+function updateFriendsButtonBadge() {
+  if (!btnOpenFriends) return;
+  const count = pendingIncomingRequests.length;
+  btnOpenFriends.textContent = count > 0 ? `👥 Bạn bè (${count})` : '👥 Bạn bè';
+  btnOpenFriends.style.background = count > 0 ? '#fef3c7' : '';
+  btnOpenFriends.style.color = count > 0 ? '#b45309' : '';
+}
+
 async function loadFriendsDataFromCloud() {
   const myUid = getMyAuthUid();
   if (!myUid) return;
 
   try {
-    const { data: rels, error: relErr } = await supabase
-      .from('friendships')
-      .select('id, requester_id, addressee_id, status')
-      .or(`requester_id.eq.${myUid},addressee_id.eq.${myUid}`);
+    const [sentRes, recvRes] = await Promise.all([
+      supabase
+        .from('friendships')
+        .select('id, requester_id, addressee_id, status')
+        .eq('requester_id', myUid),
+      supabase
+        .from('friendships')
+        .select('id, requester_id, addressee_id, status')
+        .eq('addressee_id', myUid),
+    ]);
 
-    if (relErr || !Array.isArray(rels)) return;
+    if (sentRes.error || recvRes.error) {
+      console.error('Load friendships error:', sentRes.error, recvRes.error);
+      return;
+    }
+
+    const rels = [...(sentRes.data || []), ...(recvRes.data || [])];
 
     const otherIds = new Set();
     rels.forEach((r) => {
@@ -341,8 +360,9 @@ async function loadFriendsDataFromCloud() {
     onlineFriends = accepted;
     pendingIncomingRequests = incoming;
     pendingOutgoingIds = outgoing;
-  } catch {
-    // Giữ nguyên danh sách hiện tại nếu mất kết nối tạm thời
+    updateFriendsButtonBadge();
+  } catch (err) {
+    console.error('Load friendships exception:', err);
   }
 }
 

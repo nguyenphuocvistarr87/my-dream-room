@@ -125,7 +125,8 @@ async function syncSupabaseAuthAndProfile({
         if (/email not confirmed/i.test(authRes.error.message)) {
           return {
             ok: false,
-            error: 'Tài khoản chưa xác nhận email! Hãy tắt "Confirm email" trong Authentication → Providers → Email trên Supabase.',
+            error:
+              'Tài khoản chưa xác nhận email! Hãy tắt "Confirm email" trong Authentication → Providers → Email trên Supabase.',
           };
         }
         return {
@@ -139,7 +140,8 @@ async function syncSupabaseAuthAndProfile({
     if (!user) {
       return {
         ok: false,
-        error: 'Đăng ký xong nhưng chưa có phiên đăng nhập. Hãy tắt "Confirm email" trên Supabase rồi thử lại!',
+        error:
+          'Đăng ký xong nhưng chưa có phiên đăng nhập. Hãy tắt "Confirm email" trên Supabase rồi thử lại!',
       };
     }
 
@@ -202,7 +204,8 @@ export async function registerLocalAccount({ username, password, confirmPassword
   if (!pwCheck.isValid) {
     return {
       ok: false,
-      error: 'Mật khẩu phải có tối thiểu 6 ký tự, gồm ít nhất 1 chữ HOA, 1 chữ thường và 1 chữ số!',
+      error:
+        'Mật khẩu phải có tối thiểu 6 ký tự, gồm ít nhất 1 chữ HOA, 1 chữ thường và 1 chữ số!',
     };
   }
   if (password !== confirmPassword) {
@@ -283,6 +286,47 @@ export async function loginLocalAccount({ username, password }) {
 
   const session = saveSession(found);
   return { ok: true, isNew: false, session, cloudProfile: cloud.profile || null };
+}
+
+export async function resetPasswordWithIdentity({ username, characterName, newPassword }) {
+  const cleanUser = String(username || '').trim();
+  const cleanChar = String(characterName || '').trim();
+
+  if (!cleanUser || !cleanChar) {
+    return { ok: false, error: 'Vui lòng nhập đầy đủ Tên đăng nhập và Tên nhân vật!' };
+  }
+
+  const pwCheck = validatePassword(newPassword);
+  if (!pwCheck.isValid) {
+    return {
+      ok: false,
+      error:
+        'Mật khẩu mới phải có tối thiểu 6 ký tự, gồm ít nhất 1 chữ HOA, 1 chữ thường và 1 chữ số!',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('reset_password_by_identity', {
+      p_username: cleanUser,
+      p_character_name: cleanChar,
+      p_new_password: newPassword,
+    });
+
+    if (error) {
+      return { ok: false, error: `Không thể đặt lại mật khẩu: ${error.message}` };
+    }
+
+    if (!data?.ok) {
+      return { ok: false, error: data?.error || 'Thông tin xác thực không chính xác!' };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Lỗi kết nối máy chủ: ${err?.message || 'Vui lòng thử lại!'}`,
+    };
+  }
 }
 
 export function getSavedGoogleAccounts() {

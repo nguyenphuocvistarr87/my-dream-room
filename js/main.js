@@ -29,6 +29,7 @@ import {
   loginLocalAccount,
   getSavedGoogleAccounts,
   loginOrRegisterGoogle,
+  resetPasswordWithIdentity,
 } from './authManager.js';
 import { supabase } from './supabaseClient.js';
 
@@ -54,7 +55,7 @@ const {
   updateScene,
 } = createRoomScene(container);
 
-// Các phần tử UI Đăng nhập / Đăng ký
+// Các phần tử UI Đăng nhập / Đăng ký / Quên mật khẩu
 const authOverlayEl = document.getElementById('auth-overlay');
 const authTabLoginBtn = document.getElementById('auth-tab-login');
 const authTabRegisterBtn = document.getElementById('auth-tab-register');
@@ -63,6 +64,17 @@ const authLoginFormEl = document.getElementById('auth-login-form');
 const authRegisterFormEl = document.getElementById('auth-register-form');
 const loginUsernameEl = document.getElementById('login-username');
 const loginPasswordEl = document.getElementById('login-password');
+const loginRememberUsernameEl = document.getElementById('login-remember-username');
+const btnOpenForgotPw = document.getElementById('btn-open-forgot-pw');
+const forgotPwModalEl = document.getElementById('forgot-pw-modal');
+const btnCloseForgotPw = document.getElementById('btn-close-forgot-pw');
+const fpUsernameEl = document.getElementById('fp-username');
+const fpCharNameEl = document.getElementById('fp-char-name');
+const fpNewPasswordEl = document.getElementById('fp-new-password');
+const fpConfirmPasswordEl = document.getElementById('fp-confirm-password');
+const fpStatusEl = document.getElementById('fp-status');
+const btnSubmitForgotPw = document.getElementById('btn-submit-forgot-pw');
+
 const regUsernameEl = document.getElementById('reg-username');
 const regPasswordEl = document.getElementById('reg-password');
 const regConfirmEl = document.getElementById('reg-confirm');
@@ -158,6 +170,8 @@ const btnItemConfirm = document.getElementById('btn-item-confirm');
 const btnItemDelete = document.getElementById('btn-item-delete');
 const btnItemCancel = document.getElementById('btn-item-cancel');
 
+const REMEMBERED_USERNAME_KEY = 'MY_DREAM_ROOM_REMEMBER_USER_V1';
+
 // Phiên đăng nhập & dữ liệu người chơi theo từng tài khoản
 let currentSession = null;
 let resolvedAuthUid = null;
@@ -212,6 +226,7 @@ const SHOP_ITEMS_PER_PAGE = 4;
 
 // Chat & Bạn bè trực tuyến qua Supabase + Realtime
 let activeChatTab = 'global';
+let privateChatTarget = null; // { userId, charName }
 let globalSessionStartIso = new Date().toISOString();
 const globalMessages = [
   { sender: 'Hệ thống', text: 'Chào mừng đến với kênh Chat Cộng Đồng MY DREAM ROOM!' },
@@ -296,11 +311,40 @@ function getMyAuthUid() {
   );
 }
 
+function buildPrivateChannelKey(uidA, uidB) {
+  if (!uidA || !uidB) return 'dm_guest';
+  const [first, second] = [String(uidA), String(uidB)].sort();
+  return `dm_${first}_${second}`;
+}
+
 function getActiveChatChannel() {
   if (activeChatTab === 'global') return 'global';
+  if (activeChatTab === 'private') {
+    const myUid = getMyAuthUid();
+    const targetId = privateChatTarget?.userId || visitingFriend?.ownerId || '';
+    return targetId ? buildPrivateChannelKey(myUid, targetId) : 'dm_none';
+  }
   if (visitingFriend?.ownerId) return `room:${visitingFriend.ownerId}`;
   const myUid = getMyAuthUid();
   return myUid ? `room:${myUid}` : 'room:my_room';
+}
+
+async function openPrivateChatWith({ userId, charName }) {
+  const myUid = getMyAuthUid();
+  if (!userId || userId === myUid) {
+    showBanner('Đây là nhân vật của bạn, hãy chọn người chơi khác để chat riêng!', true);
+    return;
+  }
+  privateChatTarget = {
+    userId,
+    charName: charName || 'Người chơi',
+  };
+  activeChatTab = 'private';
+  closeAllDrawers();
+  await loadChatHistoryFromCloud(getActiveChatChannel());
+  renderChat();
+  chatDrawerEl.classList.remove('is-hidden');
+  chatInputEl?.focus();
 }
 
 function updateFriendsButtonBadge() {
@@ -950,12 +994,19 @@ function updatePasswordRuleHints(pw) {
   ruleNumEl.textContent = `${r.hasNumber ? '✅' : '○'} Có 1 chữ số (0-9)`;
 }
 
+function setForgotStatus(msg, isError = false) {
+  if (!fpStatusEl) return;
+  fpStatusEl.textContent = msg;
+  fpStatusEl.style.color = isError ? '#b91c1c' : '#15803d';
+}
+
 function openAuthScreen() {
   appStage = 'auth';
   isSubmittingAuth = false;
   closeAllDrawers();
   resetFriendSearchState();
   resetLocalChatBuffers();
+  privateChatTarget = null;
   onlineFriends = [];
   pendingIncomingRequests = [];
   pendingOutgoingIds = new Set();
@@ -986,8 +1037,18 @@ function openAuthScreen() {
   placementBarEl.classList.add('is-hidden');
 
   googleModalEl.classList.add('is-hidden');
+  forgotPwModalEl?.classList.add('is-hidden');
   authOverlayEl.classList.remove('is-hidden');
   setAuthTab('login');
+
+  const savedUser = localStorage.getItem(REMEMBERED_USERNAME_KEY) || '';
+  if (loginUsernameEl) {
+    loginUsernameEl.value = savedUser;
+  }
+  if (loginRememberUsernameEl) {
+    loginRememberUsernameEl.checked = Boolean(savedUser);
+  }
+
   updatePasswordRuleHints('');
 }
 
@@ -997,6 +1058,7 @@ async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
   const uid = getMyAuthUid() || session.accountId;
   resetFriendSearchState();
   resetLocalChatBuffers();
+  privateChatTarget = null;
 
   const fallbackRoomId = rooms[0]?.id || 'spring';
   playerState = await hydratePlayerStateFromCloud(fallbackRoomId, uid);
@@ -1009,6 +1071,7 @@ async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
 
   authOverlayEl.classList.add('is-hidden');
   googleModalEl.classList.add('is-hidden');
+  forgotPwModalEl?.classList.add('is-hidden');
   hudTopEl.classList.remove('is-hidden');
   roomTitleBoxEl.classList.remove('is-hidden');
 
@@ -1517,13 +1580,19 @@ function renderFriendsList() {
           <strong>${p.charName}</strong>
           <span>${p.username ? `@${p.username}` : 'Người chơi'}</span>
         </div>
-        <button type="button" class="friend-visit-btn" ${isFriend || isPending ? 'disabled' : ''}>
-          ${isFriend ? 'Đã là bạn' : isPending ? '⏳ Đã gửi' : '+ Kết bạn'}
-        </button>
+        <div style="display:flex;gap:4px;">
+          <button type="button" class="friend-visit-btn" data-pm-search="1" style="background:#ede9fe;color:#5b21b6;">Chat riêng</button>
+          <button type="button" class="friend-visit-btn" data-add-friend="1" ${isFriend || isPending ? 'disabled' : ''}>
+            ${isFriend ? 'Đã là bạn' : isPending ? '⏳ Đã gửi' : '+ Kết bạn'}
+          </button>
+        </div>
       `;
-      const btn = row.querySelector('button');
-      if (!isFriend && !isPending) {
-        btn.addEventListener('click', () => sendFriendRequest(p.id));
+      row.querySelector('[data-pm-search]')?.addEventListener('click', () =>
+        openPrivateChatWith({ userId: p.id, charName: p.charName })
+      );
+      const addBtn = row.querySelector('[data-add-friend]');
+      if (addBtn && !isFriend && !isPending) {
+        addBtn.addEventListener('click', () => sendFriendRequest(p.id));
       }
       friendsListEl.appendChild(row);
     });
@@ -1577,9 +1646,15 @@ function renderFriendsList() {
           <strong>${friend.name}</strong>
           <span>${friend.isLocked ? '🔒 Đang khóa cửa' : '🔓 Đang mở cửa'}</span>
         </div>
-        <button type="button" class="friend-visit-btn">Ghé thăm</button>
+        <div style="display:flex;gap:4px;">
+          <button type="button" class="friend-visit-btn" data-pm="1" style="background:#ede9fe;color:#5b21b6;">Chat riêng</button>
+          <button type="button" class="friend-visit-btn" data-visit="1">Ghé thăm</button>
+        </div>
       `;
-      card.querySelector('.friend-visit-btn').addEventListener('click', () => visitFriendRoom(friend));
+      card.querySelector('[data-pm]')?.addEventListener('click', () =>
+        openPrivateChatWith({ userId: friend.ownerId || friend.id, charName: friend.charName })
+      );
+      card.querySelector('[data-visit]')?.addEventListener('click', () => visitFriendRoom(friend));
       friendsListEl.appendChild(card);
     });
   }
@@ -1593,12 +1668,13 @@ function renderChat() {
   });
   const channelKey = getActiveChatChannel();
   if (!roomMessagesMap[channelKey]) {
-    roomMessagesMap[channelKey] = [
-      {
-        sender: 'Hệ thống',
-        text: `Kênh chat riêng tại ${visitingFriend ? visitingFriend.name : 'phòng của bạn'}.`,
-      },
-    ];
+    const defaultText =
+      activeChatTab === 'private'
+        ? privateChatTarget
+          ? `Kênh chat riêng với ${privateChatTarget.charName}.`
+          : 'Chọn một người bạn hoặc nhấp vào tên nhân vật để chat riêng.'
+        : `Kênh chat riêng tại ${visitingFriend ? visitingFriend.name : 'phòng của bạn'}.`;
+    roomMessagesMap[channelKey] = [{ sender: 'Hệ thống', text: defaultText }];
   }
   const list = activeChatTab === 'global' ? globalMessages : roomMessagesMap[channelKey];
   chatMessagesEl.innerHTML = '';
@@ -1851,20 +1927,33 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 renderer.domElement.addEventListener('pointerup', (e) => {
   if (e.target !== renderer.domElement) return;
   if (appStage !== 'in_room') return;
-  if (activeEditDrawer || itemManager.isPlacing()) return;
 
   const movedDist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
   if (movedDist > 10) return;
-
-  if (visitingFriend && visitingFriend.isLocked) {
-    showBanner('🔒 Nhà bạn đang khóa cửa, không thể đi vào bên trong!', true);
-    return;
-  }
 
   const rect = renderer.domElement.getBoundingClientRect();
   walkPointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   walkPointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   walkRaycaster.setFromCamera(walkPointer, camera);
+
+  // Nhấp vào tên hoặc nhân vật chủ nhà khi đang thăm nhà bạn để mở Chat riêng
+  if (visitingFriend && visitingFriend.ownerId && friendChibi.group.visible) {
+    const charHits = walkRaycaster.intersectObjects(friendChibi.group.children, true);
+    if (charHits.length > 0) {
+      openPrivateChatWith({
+        userId: visitingFriend.ownerId,
+        charName: visitingFriend.charName || 'Chủ nhà',
+      });
+      return;
+    }
+  }
+
+  if (activeEditDrawer || itemManager.isPlacing()) return;
+
+  if (visitingFriend && visitingFriend.isLocked) {
+    showBanner('🔒 Nhà bạn đang khóa cửa, không thể đi vào bên trong!', true);
+    return;
+  }
 
   const hit = new THREE.Vector3();
   if (walkRaycaster.ray.intersectPlane(walkFloorPlane, hit)) {
@@ -1893,11 +1982,73 @@ document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
   });
 });
 
+btnOpenForgotPw?.addEventListener('click', () => {
+  if (!forgotPwModalEl) return;
+  fpUsernameEl.value = loginUsernameEl?.value.trim() || '';
+  fpCharNameEl.value = '';
+  fpNewPasswordEl.value = '';
+  fpConfirmPasswordEl.value = '';
+  setForgotStatus('');
+  forgotPwModalEl.classList.remove('is-hidden');
+});
+
+btnCloseForgotPw?.addEventListener('click', () => {
+  forgotPwModalEl?.classList.add('is-hidden');
+});
+
+btnSubmitForgotPw?.addEventListener('click', async () => {
+  if (isSubmittingAuth) return;
+  const u = fpUsernameEl?.value.trim() || '';
+  const c = fpCharNameEl?.value.trim() || '';
+  const pw1 = fpNewPasswordEl?.value || '';
+  const pw2 = fpConfirmPasswordEl?.value || '';
+
+  if (pw1 !== pw2) {
+    setForgotStatus('Mật khẩu mới và mật khẩu nhập lại không khớp!', true);
+    return;
+  }
+
+  isSubmittingAuth = true;
+  setForgotStatus('Đang xác thực tên đăng nhập & tên nhân vật...');
+  try {
+    const res = await resetPasswordWithIdentity({
+      username: u,
+      characterName: c,
+      newPassword: pw1,
+    });
+    if (!res.ok) {
+      setForgotStatus(res.error, true);
+      return;
+    }
+    setForgotStatus('✅ Đổi mật khẩu thành công! Đang chuyển về đăng nhập...');
+    if (loginUsernameEl) loginUsernameEl.value = u;
+    if (loginRememberUsernameEl?.checked) {
+      localStorage.setItem(REMEMBERED_USERNAME_KEY, u);
+    }
+    setTimeout(() => {
+      forgotPwModalEl?.classList.add('is-hidden');
+      setAuthTab('login');
+      showBanner('Đã đổi mật khẩu mới — hãy đăng nhập lại bằng mật khẩu vừa tạo!');
+    }, 900);
+  } finally {
+    isSubmittingAuth = false;
+  }
+});
+
 authLoginFormEl.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (isSubmittingAuth) return;
   isSubmittingAuth = true;
   showAuthError('');
+
+  if (loginRememberUsernameEl) {
+    if (loginRememberUsernameEl.checked && loginUsernameEl.value.trim()) {
+      localStorage.setItem(REMEMBERED_USERNAME_KEY, loginUsernameEl.value.trim());
+    } else {
+      localStorage.removeItem(REMEMBERED_USERNAME_KEY);
+    }
+  }
+
   try {
     const res = await loginLocalAccount({
       username: loginUsernameEl.value,
@@ -2208,6 +2359,12 @@ wardrobeNextPageBtn.addEventListener('click', () => {
 document.querySelectorAll('[data-chat-tab]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     activeChatTab = btn.dataset.chatTab;
+    if (activeChatTab === 'private' && !privateChatTarget && visitingFriend?.ownerId) {
+      privateChatTarget = {
+        userId: visitingFriend.ownerId,
+        charName: visitingFriend.charName || 'Chủ nhà',
+      };
+    }
     await loadChatHistoryFromCloud(getActiveChatChannel());
     renderChat();
   });

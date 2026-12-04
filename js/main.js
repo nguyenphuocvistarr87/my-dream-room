@@ -222,11 +222,10 @@ const roomMessagesMap = {
 
 function resetLocalChatBuffers() {
   globalSessionStartIso = new Date().toISOString();
-  globalMessages.splice(
-    0,
-    globalMessages.length,
-    { sender: 'Hệ thống', text: 'Chào mừng đến với kênh Chat Cộng Đồng MY DREAM ROOM!' }
-  );
+  globalMessages.splice(0, globalMessages.length, {
+    sender: 'Hệ thống',
+    text: 'Chào mừng đến với kênh Chat Cộng Đồng MY DREAM ROOM!',
+  });
   Object.keys(roomMessagesMap).forEach((key) => {
     delete roomMessagesMap[key];
   });
@@ -288,12 +287,20 @@ async function resolveSupabaseAuthUid(session) {
 }
 
 function getMyAuthUid() {
-  return resolvedAuthUid || currentSession?.supabaseUserId || currentSession?.user?.id || currentSession?.accountId || null;
+  return (
+    resolvedAuthUid ||
+    currentSession?.supabaseUserId ||
+    currentSession?.user?.id ||
+    currentSession?.accountId ||
+    null
+  );
 }
 
 function getActiveChatChannel() {
   if (activeChatTab === 'global') return 'global';
-  if (visitingFriend?.ownerId) return `room:${visitingFriend.ownerId}`; const myUid = getMyAuthUid(); return myUid ? `room:${myUid}` : 'room:my_room';
+  if (visitingFriend?.ownerId) return `room:${visitingFriend.ownerId}`;
+  const myUid = getMyAuthUid();
+  return myUid ? `room:${myUid}` : 'room:my_room';
 }
 
 function updateFriendsButtonBadge() {
@@ -348,7 +355,6 @@ async function loadFriendsDataFromCloud() {
     ]);
 
     if (sentRes.error || recvRes.error) {
-      console.error('Load friendships error:', sentRes.error, recvRes.error);
       return;
     }
 
@@ -387,18 +393,82 @@ async function loadFriendsDataFromCloud() {
         accepted.push({
           id: otherId,
           ownerId: otherId,
-          name: `Nhà ${charName}`, charName, roomIndex: roomPayload.roomIndex, isLocked: roomPayload.isLocked, wallColor: roomPayload.wallColor, tileColor: roomPayload.tileColor, placedItems: roomPayload.placedItems, characterData: prof.character_data \vert{}\vert{} null, }); } else if (r.status === 'pending') { if (isRequester) { outgoing.add(otherId); } else { incoming.push({ friendshipId: r.id, requesterId: otherId, charName, }); } } });  onlineFriends = accepted; pendingIncomingRequests = incoming; pendingOutgoingIds = outgoing; updateFriendsButtonBadge(); } catch (err) { console.error('Load friendships exception:', err); } }  async function searchPlayersToAdd(keyword) { const myUid = getMyAuthUid(); const q = String(keyword \vert{}\vert{} '').trim().replace(/[\%_,()]/g, ''); if (!myUid \vert{}\vert{} !q) { searchFriendResults = []; renderFriendsList(); return; }  try { const byCharName = await supabase .from('profiles') .select('id, username, character_name, character_data') .ilike('character_name', `\%${q}%`)
+          name: `Nhà ${charName}`,
+          charName,
+          roomIndex: roomPayload.roomIndex,
+          isLocked: roomPayload.isLocked,
+          wallColor: roomPayload.wallColor,
+          tileColor: roomPayload.tileColor,
+          placedItems: roomPayload.placedItems,
+          characterData: prof.character_data || null,
+        });
+      } else if (r.status === 'pending') {
+        if (isRequester) {
+          outgoing.add(otherId);
+        } else {
+          incoming.push({
+            friendshipId: r.id,
+            requesterId: otherId,
+            charName,
+          });
+        }
+      }
+    });
+
+    onlineFriends = accepted;
+    pendingIncomingRequests = incoming;
+    pendingOutgoingIds = outgoing;
+    updateFriendsButtonBadge();
+  } catch {
+    // Bỏ qua nếu mất kết nối tạm thời
+  }
+}
+
+async function searchPlayersToAdd(keyword) {
+  const myUid = getMyAuthUid();
+  const q = String(keyword || '').trim().replace(/[%_,()]/g, '');
+  if (!myUid || !q) {
+    searchFriendResults = [];
+    renderFriendsList();
+    return;
+  }
+
+  try {
+    const byCharName = await supabase
+      .from('profiles')
+      .select('id, username, character_name, character_data')
+      .ilike('character_name', `%${q}%`)
       .neq('id', myUid)
       .limit(10);
 
     const byUsername = await supabase
       .from('profiles')
       .select('id, username, character_name, character_data')
-      .ilike('username', `%${q}\%`) .neq('id', myUid) .limit(10);  if (byCharName.error && byUsername.error) { console.error('Search friends error:', byCharName.error, byUsername.error); showBanner('Không thể tìm kiếm người chơi lúc này.', true); return; }  const merged = new Map(); [...(byCharName.data \vert{}\vert{} []), ...(byUsername.data \vert{}\vert{} [])].forEach((p) => { if (p?.id) merged.set(p.id, p); });  searchFriendResults = Array.from(merged.values()).map((p) => ({ id: p.id, charName: p.character_name \vert{}\vert{} p.character_data?.name \vert{}\vert{} p.username \vert{}\vert{} 'Người chơi', username: p.username \vert{}\vert{} '', }));  if (searchFriendResults.length === 0) { showBanner(`Không tìm thấy người chơi nào khớp "${q}".`);
+      .ilike('username', `%${q}%`)
+      .neq('id', myUid)
+      .limit(10);
+
+    if (byCharName.error && byUsername.error) {
+      showBanner('Không thể tìm kiếm người chơi lúc này.', true);
+      return;
+    }
+
+    const merged = new Map();
+    [...(byCharName.data || []), ...(byUsername.data || [])].forEach((p) => {
+      if (p?.id) merged.set(p.id, p);
+    });
+
+    searchFriendResults = Array.from(merged.values()).map((p) => ({
+      id: p.id,
+      charName: p.character_name || p.character_data?.name || p.username || 'Người chơi',
+      username: p.username || '',
+    }));
+
+    if (searchFriendResults.length === 0) {
+      showBanner(`Không tìm thấy người chơi nào khớp "${q}".`);
     }
     renderFriendsList();
-  } catch (err) {
-    console.error('Search exception:', err);
+  } catch {
     showBanner('Lỗi kết nối khi tìm bạn bè.', true);
   }
 }
@@ -435,7 +505,80 @@ async function acceptFriendRequest(friendshipId, requesterName = 'Người chơi
     return;
   }
 
-  showBanner(`🎉 Bạn và ${requesterName} đã trở thành bạn bè!`); await loadFriendsDataFromCloud(); renderFriendsList(); }  async function declineFriendRequest(friendshipId) { const { error } = await supabase .from('friendships') .delete() .eq('id', friendshipId);  if (error) { showBanner('Không thể từ chối lời mời lúc này.', true); return; }  showBanner('Đã từ chối lời mời kết bạn.'); await loadFriendsDataFromCloud(); renderFriendsList(); }  async function loadChatHistoryFromCloud(channel) { try { let query = supabase .from('chat_messages') .select('id, sender_id, sender_name, channel, content, created_at') .eq('channel', channel) .order('created_at', { ascending: true }) .limit(50);  if (channel === 'global') { query = query.gte('created_at', globalSessionStartIso); }  const { data, error } = await query;  if (error \vert{}\vert{} !Array.isArray(data)) return; const myUid = getMyAuthUid(); const mapped = data.map((row) => ({ id: row.id, sender: row.sender_name \vert{}\vert{} 'Người chơi', text: row.content \vert{}\vert{} '', isMe: Boolean(myUid && row.sender_id && row.sender_id === myUid), }));  if (channel === 'global') { const welcome = { sender: 'Hệ thống', text: 'Chào mừng đến với kênh Chat Cộng Đồng MY DREAM ROOM!', }; globalMessages.splice(0, globalMessages.length, welcome, ...mapped); } else { roomMessagesMap[channel] = mapped; } } catch { // Bỏ qua nếu chưa có dữ liệu } }  function subscribeRealtimeSocial() { if (realtimeChannel) { supabase.removeChannel(realtimeChannel); realtimeChannel = null; } if (subscribeRealtimeSocial._pollTimer) { clearInterval(subscribeRealtimeSocial._pollTimer); subscribeRealtimeSocial._pollTimer = null; }  const myUid = getMyAuthUid(); if (!myUid) return;  realtimeChannel = supabase .channel(`dream-room-social-${myUid}`)
+  showBanner(`🎉 Bạn và ${requesterName} đã trở thành bạn bè!`);
+  await loadFriendsDataFromCloud();
+  renderFriendsList();
+}
+
+async function declineFriendRequest(friendshipId) {
+  const { error } = await supabase
+    .from('friendships')
+    .delete()
+    .eq('id', friendshipId);
+
+  if (error) {
+    showBanner('Không thể từ chối lời mời lúc này.', true);
+    return;
+  }
+
+  showBanner('Đã từ chối lời mời kết bạn.');
+  await loadFriendsDataFromCloud();
+  renderFriendsList();
+}
+
+async function loadChatHistoryFromCloud(channel) {
+  try {
+    let query = supabase
+      .from('chat_messages')
+      .select('id, sender_id, sender_name, channel, content, created_at')
+      .eq('channel', channel)
+      .order('created_at', { ascending: true })
+      .limit(50);
+
+    if (channel === 'global') {
+      query = query.gte('created_at', globalSessionStartIso);
+    }
+
+    const { data, error } = await query;
+
+    if (error || !Array.isArray(data)) return;
+    const myUid = getMyAuthUid();
+    const mapped = data.map((row) => ({
+      id: row.id,
+      sender: row.sender_name || 'Người chơi',
+      text: row.content || '',
+      isMe: Boolean(myUid && row.sender_id && row.sender_id === myUid),
+    }));
+
+    if (channel === 'global') {
+      const welcome = {
+        sender: 'Hệ thống',
+        text: 'Chào mừng đến với kênh Chat Cộng Đồng MY DREAM ROOM!',
+      };
+      globalMessages.splice(0, globalMessages.length, welcome, ...mapped);
+    } else {
+      roomMessagesMap[channel] = mapped;
+    }
+  } catch {
+    // Bỏ qua nếu chưa có dữ liệu
+  }
+}
+
+function subscribeRealtimeSocial() {
+  if (realtimeChannel) {
+    supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+  if (subscribeRealtimeSocial._pollTimer) {
+    clearInterval(subscribeRealtimeSocial._pollTimer);
+    subscribeRealtimeSocial._pollTimer = null;
+  }
+
+  const myUid = getMyAuthUid();
+  if (!myUid) return;
+
+  realtimeChannel = supabase
+    .channel(`dream-room-social-${myUid}`)
     .on(
       'postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'chat_messages' },
@@ -478,7 +621,25 @@ async function acceptFriendRequest(friendshipId, requesterName = 'Người chơi
           (req) => !prevIncomingIds.has(req.friendshipId)
         );
         if (newIncoming && payload?.eventType === 'INSERT') {
-          showBanner(`📩 ${newIncoming.charName} gửi lời mời kết bạn! Vào "Bạn bè" để đồng ý.`); }  if (!friendsDrawerEl.classList.contains('is-hidden')) { renderFriendsList(); } } ) .subscribe();  subscribeRealtimeSocial._pollTimer = setInterval(async () => { if (!getMyAuthUid() \vert{}\vert{} appStage === 'auth') return; const prevIncomingIds = new Set(pendingIncomingRequests.map((x) => x.friendshipId)); await loadFriendsDataFromCloud(); const newIncoming = pendingIncomingRequests.find( (req) => !prevIncomingIds.has(req.friendshipId) ); if (newIncoming) { showBanner(`📩 ${newIncoming.charName} vừa gửi lời mời kết bạn! Mở "Bạn bè" để đồng ý.`);
+          showBanner(`📩 ${newIncoming.charName} gửi lời mời kết bạn! Vào "Bạn bè" để đồng ý.`);
+        }
+
+        if (!friendsDrawerEl.classList.contains('is-hidden')) {
+          renderFriendsList();
+        }
+      }
+    )
+    .subscribe();
+
+  subscribeRealtimeSocial._pollTimer = setInterval(async () => {
+    if (!getMyAuthUid() || appStage === 'auth') return;
+    const prevIncomingIds = new Set(pendingIncomingRequests.map((x) => x.friendshipId));
+    await loadFriendsDataFromCloud();
+    const newIncoming = pendingIncomingRequests.find(
+      (req) => !prevIncomingIds.has(req.friendshipId)
+    );
+    if (newIncoming) {
+      showBanner(`📩 ${newIncoming.charName} vừa gửi lời mời kết bạn! Mở "Bạn bè" để đồng ý.`);
     }
     if (!friendsDrawerEl.classList.contains('is-hidden')) {
       renderFriendsList();
@@ -486,7 +647,6 @@ async function acceptFriendRequest(friendshipId, requesterName = 'Người chơi
   }, 5000);
 }
 
-// Nhân vật chính của người chơi & nhân vật chủ nhà khi đi thăm bạn
 const chibi = createChibiCharacter();
 const friendChibi = createChibiCharacter();
 friendChibi.setVisible(false);
@@ -582,7 +742,6 @@ function updateCharCarousel(dt, elapsed) {
   });
 }
 
-// Quản lý đặt vật dụng 3D trên tường / sàn / mặt nội thất
 const itemManager = createRoomItemManager({
   scene,
   camera,
@@ -611,7 +770,8 @@ function syncPlacementBar() {
   const isDrawerOpen =
     !shopDrawerEl.classList.contains('is-hidden') ||
     !wardrobeDrawerEl.classList.contains('is-hidden');
-  placementBarEl.style.bottom = isDrawerOpen ? '236px' : '72px';
+  placementBarEl.style.bottom = isDrawerOpen ? '320px' : '76px';
+  placementBarEl.style.zIndex = '60';
 
   if (itemManager.isPlacing()) {
     placementBarEl.classList.remove('is-hidden');
@@ -621,7 +781,8 @@ function syncPlacementBar() {
     if (itemManager.isPreviewPlacement()) {
       const def = itemManager.getActivePlacementDef();
       const priceStr = def ? formatPriceLabel(def) : '';
-      placementLabelEl.textContent = `👀 Xem thử: ${def?.name \vert{}\vert{} ''}`; btnItemConfirm.textContent = `🛒 Mua & Đặt (${priceStr})`;
+      placementLabelEl.textContent = `👀 Xem thử: ${def?.name || ''}`;
+      btnItemConfirm.textContent = `🛒 Mua & Đặt (${priceStr})`;
     } else {
       placementLabelEl.textContent = 'Kéo tới chỗ đặt rồi bấm ✅';
       btnItemConfirm.textContent = '✅ Đặt xuống';
@@ -654,7 +815,6 @@ itemManager.onChange(() => {
   }
 });
 
-// Tạo dots chọn phòng
 const dotButtons = rooms.map((room, idx) => {
   const dot = document.createElement('button');
   dot.type = 'button';
@@ -676,7 +836,9 @@ function syncWalletUI(syncCloud = true) {
 
 function showBanner(msg, isError = false) {
   visitBannerEl.textContent = msg;
-  visitBannerEl.style.background = isError ? 'rgba(255, 240, 242, 0.96)' : 'rgba(240, 253, 244, 0.96)';
+  visitBannerEl.style.background = isError
+    ? 'rgba(255, 240, 242, 0.96)'
+    : 'rgba(240, 253, 244, 0.96)';
   visitBannerEl.style.color = isError ? '#b91c1c' : '#15803d';
   visitBannerEl.style.borderColor = isError ? '#fecdd3' : '#bbf7d0';
   visitBannerEl.classList.remove('is-hidden');
@@ -705,7 +867,8 @@ function spendCurrency(currency, price) {
 
 function formatPriceLabel(item) {
   if (!item.price || item.price <= 0) return 'Miễn phí';
-  if (item.currency === 'diamonds') return `💎 ${item.price}`; return `✦ ${item.price} Tinh Thạch`;
+  if (item.currency === 'diamonds') return `💎 ${item.price}`;
+  return `✦ ${item.price} Tinh Thạch`;
 }
 
 function closeAllDrawers() {
@@ -750,7 +913,6 @@ function restoreActiveEditDrawer() {
   syncPlacementBar();
 }
 
-// ===== MÀN HÌNH ĐĂNG NHẬP / ĐĂNG KÝ =====
 function showAuthError(msg) {
   if (!msg) {
     authErrorBoxEl.classList.add('is-hidden');
@@ -763,6 +925,7 @@ function showAuthError(msg) {
 
 function setAuthTab(mode) {
   authMode = mode;
+  isSubmittingAuth = false;
   showAuthError('');
   const isLogin = mode === 'login';
   authTabLoginBtn.classList.toggle('is-active', isLogin);
@@ -775,14 +938,21 @@ function setAuthTab(mode) {
 function updatePasswordRuleHints(pw) {
   const r = validatePassword(pw);
   ruleLenEl.classList.toggle('is-ok', r.hasMinLen);
-  ruleLenEl.textContent = `${r.hasMinLen ? '✅' : '○'} Ít nhất 6 ký tự`;  ruleUpperEl.classList.toggle('is-ok', r.hasUpper); ruleUpperEl.textContent = `${r.hasUpper ? '✅' : '○'} Có 1 chữ HOA (A-Z)`;
+  ruleLenEl.textContent = `${r.hasMinLen ? '✅' : '○'} Ít nhất 6 ký tự`;
+
+  ruleUpperEl.classList.toggle('is-ok', r.hasUpper);
+  ruleUpperEl.textContent = `${r.hasUpper ? '✅' : '○'} Có 1 chữ HOA (A-Z)`;
 
   ruleLowerEl.classList.toggle('is-ok', r.hasLower);
-  ruleLowerEl.textContent = `${r.hasLower ? '✅' : '○'} Có 1 chữ thường (a-z)`;  ruleNumEl.classList.toggle('is-ok', r.hasNumber); ruleNumEl.textContent = `${r.hasNumber ? '✅' : '○'} Có 1 chữ số (0-9)`;
+  ruleLowerEl.textContent = `${r.hasLower ? '✅' : '○'} Có 1 chữ thường (a-z)`;
+
+  ruleNumEl.classList.toggle('is-ok', r.hasNumber);
+  ruleNumEl.textContent = `${r.hasNumber ? '✅' : '○'} Có 1 chữ số (0-9)`;
 }
 
 function openAuthScreen() {
   appStage = 'auth';
+  isSubmittingAuth = false;
   closeAllDrawers();
   resetFriendSearchState();
   resetLocalChatBuffers();
@@ -851,7 +1021,9 @@ async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
     if (activeIdx >= 0) setActiveIndex(activeIdx);
     openRoomWithTheme(rooms[getActiveIndex()] || rooms[0]);
     if (pendingIncomingRequests.length > 0) {
-      showBanner(`📩 Bạn có ${pendingIncomingRequests.length} lời mời kết bạn! Mở "Bạn bè" để đồng ý.`); } else { showBanner(`Chào mừng ${playerState.character.name} trở về nhà!`);
+      showBanner(`📩 Bạn có ${pendingIncomingRequests.length} lời mời kết bạn! Mở "Bạn bè" để đồng ý.`);
+    } else {
+      showBanner(`Chào mừng ${playerState.character.name} trở về nhà!`);
     }
   } else if (playerState.character.isCreated) {
     openRoomSelectionStep();
@@ -903,7 +1075,6 @@ function openGoogleModal() {
   googleModalEl.classList.remove('is-hidden');
 }
 
-// ===== BƯỚC 1: PHÒNG CHỌN NHÂN VẬT TRÊN BỤC TRÒN 3D =====
 function syncCharacterStageUI() {
   btnGenderMale.classList.toggle('is-active', draftGender === 'male');
   btnGenderFemale.classList.toggle('is-active', draftGender === 'female');
@@ -913,11 +1084,39 @@ function syncCharacterStageUI() {
   const preset = list[draftPresetIndex];
 
   charCarouselPool[draftPresetIndex]?.setName(draftCharName || 'Bé Chibi');
-  charPresetBadgeEl.textContent = `${draftPresetIndex + 1} /${list.length} • ${preset.label}`; roomSubtitleEl.textContent = preset.summary; }  function openCharacterCreationStep() { appStage = 'select_char'; enterCharacterStage();  chibi.setVisible(false); friendChibi.setVisible(false); charCarouselGroup.visible = true; applyCarouselGenderPresets(true);  pageLabelEl.textContent = 'TẠO NHÂN VẬT'; roomNameEl.textContent = 'Phòng Chọn Nhân Vật'; btnConfirmCharacter.textContent = '🏡 Chọn Phòng ➔';  btnCharPrev.classList.remove('is-hidden'); btnCharNext.classList.remove('is-hidden'); charSelectDockEl.classList.remove('is-hidden');  btnPrev.classList.add('is-hidden'); btnNext.classList.add('is-hidden'); selectDockEl.classList.add('is-hidden'); btnOpenThemes.classList.add('is-hidden'); btnToggleLock.classList.add('is-hidden'); roomDockEl.classList.add('is-hidden');  charNameInputEl.value = draftCharName; charNameCountEl.textContent = `${draftCharName.length}/12`;
+  charPresetBadgeEl.textContent = `${draftPresetIndex + 1} / ${list.length} • ${preset.label}`;
+  roomSubtitleEl.textContent = preset.summary;
+}
+
+function openCharacterCreationStep() {
+  appStage = 'select_char';
+  enterCharacterStage();
+
+  chibi.setVisible(false);
+  friendChibi.setVisible(false);
+  charCarouselGroup.visible = true;
+  applyCarouselGenderPresets(true);
+
+  pageLabelEl.textContent = 'TẠO NHÂN VẬT';
+  roomNameEl.textContent = 'Phòng Chọn Nhân Vật';
+  btnConfirmCharacter.textContent = '🏡 Chọn Phòng ➔';
+
+  btnCharPrev.classList.remove('is-hidden');
+  btnCharNext.classList.remove('is-hidden');
+  charSelectDockEl.classList.remove('is-hidden');
+
+  btnPrev.classList.add('is-hidden');
+  btnNext.classList.add('is-hidden');
+  selectDockEl.classList.add('is-hidden');
+  btnOpenThemes.classList.add('is-hidden');
+  btnToggleLock.classList.add('is-hidden');
+  roomDockEl.classList.add('is-hidden');
+
+  charNameInputEl.value = draftCharName;
+  charNameCountEl.textContent = `${draftCharName.length}/12`;
   syncCharacterStageUI();
 }
 
-// ===== BƯỚC 2: CHỌN PHÒNG =====
 function openRoomSelectionStep() {
   appStage = 'select_room';
   charCarouselGroup.visible = false;
@@ -972,13 +1171,37 @@ function syncLockButton() {
   btnToggleLock.classList.toggle('is-open', !locked);
 }
 
-// ===== SHOP 10 NHÓM =====
 function renderShopTabs() {
   shopTabsEl.innerHTML = '';
   SHOP_CATEGORIES.forEach((cat) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `tab-btn${cat.id === activeShopCat ? ' is-active' : ''}`; btn.textContent = cat.label; btn.addEventListener('click', () => { resetShopColorPreview(); activeShopCat = cat.id; activeDecorSub = 'all'; shopPage = 0; renderShopTabs(); renderDecorSubbar(); renderShopPage(); }); shopTabsEl.appendChild(btn); }); }  function renderDecorSubbar() { if (activeShopCat !== 'decor') { decorSubbarEl.classList.add('is-hidden'); return; } decorSubbarEl.classList.remove('is-hidden'); decorSubbarEl.innerHTML = ''; DECOR_SUBCATEGORIES.forEach((sub) => { const btn = document.createElement('button'); btn.type = 'button'; btn.className = `subcat-btn${sub.id === activeDecorSub ? ' is-active' : ''}`;
+    btn.className = `tab-btn${cat.id === activeShopCat ? ' is-active' : ''}`;
+    btn.textContent = cat.label;
+    btn.addEventListener('click', () => {
+      resetShopColorPreview();
+      activeShopCat = cat.id;
+      activeDecorSub = 'all';
+      shopPage = 0;
+      renderShopTabs();
+      renderDecorSubbar();
+      renderShopPage();
+    });
+    shopTabsEl.appendChild(btn);
+  });
+}
+
+function renderDecorSubbar() {
+  if (activeShopCat !== 'decor') {
+    decorSubbarEl.classList.add('is-hidden');
+    return;
+  }
+  decorSubbarEl.classList.remove('is-hidden');
+  decorSubbarEl.innerHTML = '';
+  DECOR_SUBCATEGORIES.forEach((sub) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `subcat-btn${sub.id === activeDecorSub ? ' is-active' : ''}`;
     btn.textContent = sub.label;
     btn.addEventListener('click', () => {
       activeDecorSub = sub.id;
@@ -1032,7 +1255,9 @@ function purchaseAndUseShopItem(item) {
     shopDrawerEl.classList.add('is-hidden');
     itemManager.startPlacement(item.id, { isPreview: false });
     syncPlacementBar();
-    showBanner(`${alreadyOwned ? 'Lấy từ tủ' : 'Đã mua'} "${item.name}" — kéo tới chỗ đặt rồi bấm ✅ Đặt xuống!`);
+    showBanner(
+      `${alreadyOwned ? 'Lấy từ tủ' : 'Đã mua'} "${item.name}" — kéo tới chỗ đặt rồi bấm ✅ Đặt xuống!`
+    );
   }
 }
 
@@ -1061,11 +1286,18 @@ function renderShopPage() {
 
     const subTag = item.supportTargets
       ? `<span style="font-size:9px;color:#76648c;">Đặt: ${item.supportTargets.join('/')}</span>`
-      : `<span style="font-size:9px;color:#7c5dfa;">${isPreviewing ? '👀 Đang xem thử' : hasGlb ? '📦 Model 3D .glb' : '👆 Nhấp xem thử'}</span>`;  const btnText = owned ? (activeShopCat === 'wall' \vert{}\vert{} activeShopCat === 'tile' ? 'Áp dụng' : 'Lấy đặt') : `Mua ${formatPriceLabel(item)}`;
+      : `<span style="font-size:9px;color:#7c5dfa;">${isPreviewing ? '👀 Đang xem thử' : hasGlb ? '📦 Model 3D .glb' : '👆 Nhấp xem thử'}</span>`;
+
+    const btnText = owned
+      ? activeShopCat === 'wall' || activeShopCat === 'tile'
+        ? 'Áp dụng'
+        : 'Lấy đặt'
+      : `Mua ${formatPriceLabel(item)}`;
 
     card.innerHTML = `
       ${visual}
-      <span>${item.name}</span>${subTag}
+      <span>${item.name}</span>
+      ${subTag}
       <button type="button" class="item-buy-btn${owned ? ' is-owned-btn' : ''}">${btnText}</button>
     `;
 
@@ -1081,7 +1313,14 @@ function renderShopPage() {
         previewTileHex = item.hex;
         setActiveRoomTileColor(item.hex);
         renderShopPage();
-        showBanner(`👀 Đang xem thử gạch "${item.name}" (Bấm Mua nếu ưng ý)`); } else { shopDrawerEl.classList.add('is-hidden'); itemManager.startPlacement(item.id, { isPreview: !owned }); syncPlacementBar(); showBanner( owned ? `Kéo "${item.name}" tới chỗ đặt rồi bấm ✅ Đặt xuống!`
+        showBanner(`👀 Đang xem thử gạch "${item.name}" (Bấm Mua nếu ưng ý)`);
+      } else {
+        shopDrawerEl.classList.add('is-hidden');
+        itemManager.startPlacement(item.id, { isPreview: !owned });
+        syncPlacementBar();
+        showBanner(
+          owned
+            ? `Kéo "${item.name}" tới chỗ đặt rồi bấm ✅ Đặt xuống!`
             : `👀 Đang xem thử "${item.name}" — kéo đặt thử, ưng ý bấm Mua & Đặt!`
         );
       }
@@ -1098,7 +1337,26 @@ function renderShopPage() {
 
   shopPrevPageBtn.disabled = shopPage === 0;
   shopNextPageBtn.disabled = shopPage >= totalPages - 1;
-  shopPageIndicatorEl.textContent = `Trang ${shopPage + 1} / ${totalPages}`; }  // ===== TỦ ĐỒ ĐÃ MUA ===== function getAllCatalogItemsWithCategory() { const all = []; WALL_PALETTE_20.forEach((it) => all.push({ ...it, category: 'wall' })); TILE_PALETTE_20.forEach((it) => all.push({ ...it, category: 'tile' })); Object.entries(SHOP_CATALOG).forEach(([cat, list]) => { list.forEach((it) => all.push({ ...it, category: cat })); }); return all; }  function renderWardrobeTabs() { wardrobeTabsEl.innerHTML = ''; const cats = [{ id: 'all', label: '📦 Tất cả' }, ...SHOP_CATEGORIES]; cats.forEach((cat) => { const btn = document.createElement('button'); btn.type = 'button'; btn.className = `tab-btn${cat.id === activeWardrobeCat ? ' is-active' : ''}`;
+  shopPageIndicatorEl.textContent = `Trang ${shopPage + 1} / ${totalPages}`;
+}
+
+function getAllCatalogItemsWithCategory() {
+  const all = [];
+  WALL_PALETTE_20.forEach((it) => all.push({ ...it, category: 'wall' }));
+  TILE_PALETTE_20.forEach((it) => all.push({ ...it, category: 'tile' }));
+  Object.entries(SHOP_CATALOG).forEach(([cat, list]) => {
+    list.forEach((it) => all.push({ ...it, category: cat }));
+  });
+  return all;
+}
+
+function renderWardrobeTabs() {
+  wardrobeTabsEl.innerHTML = '';
+  const cats = [{ id: 'all', label: '📦 Tất cả' }, ...SHOP_CATEGORIES];
+  cats.forEach((cat) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `tab-btn${cat.id === activeWardrobeCat ? ' is-active' : ''}`;
     btn.textContent = cat.label;
     btn.addEventListener('click', () => {
       activeWardrobeCat = cat.id;
@@ -1173,7 +1431,12 @@ function renderWardrobePage() {
         setActiveRoomTileColor(item.hex);
         persistState(true);
         renderWardrobePage();
-        showBanner(`Đã đổi mẫu gạch từ Tủ đồ: ${item.name}`); } else { wardrobeDrawerEl.classList.add('is-hidden'); itemManager.startPlacement(item.id, { isPreview: false }); syncPlacementBar(); showBanner(`Kéo "${item.name}" tới chỗ muốn đặt rồi bấm ✅ Đặt xuống!`);
+        showBanner(`Đã đổi mẫu gạch từ Tủ đồ: ${item.name}`);
+      } else {
+        wardrobeDrawerEl.classList.add('is-hidden');
+        itemManager.startPlacement(item.id, { isPreview: false });
+        syncPlacementBar();
+        showBanner(`Kéo "${item.name}" tới chỗ muốn đặt rồi bấm ✅ Đặt xuống!`);
       }
     });
 
@@ -1182,10 +1445,9 @@ function renderWardrobePage() {
 
   wardrobePrevPageBtn.disabled = wardrobePage === 0;
   wardrobeNextPageBtn.disabled = wardrobePage >= totalPages - 1;
-  wardrobePageIndicatorEl.textContent = `Trang ${wardrobePage + 1} /${totalPages}`;
+  wardrobePageIndicatorEl.textContent = `Trang ${wardrobePage + 1} / ${totalPages}`;
 }
 
-// ===== NHIỆM VỤ & MÃ MỜI =====
 function renderTasks() {
   tasksBodyEl.innerHTML = '';
 
@@ -1210,7 +1472,8 @@ function renderTasks() {
   });
 
   playerState.tasks.daily.forEach((task) => {
-    const canClaim = !task.claimed && (task.ready || task.id === 'share_room' || task.id === 'decorate_item');
+    const canClaim =
+      !task.claimed && (task.ready || task.id === 'share_room' || task.id === 'decorate_item');
     const row = document.createElement('div');
     row.className = 'task-card';
     row.innerHTML = `
@@ -1234,7 +1497,6 @@ function renderTasks() {
   });
 }
 
-// ===== BẠN BÈ & CHAT =====
 function renderFriendsList() {
   friendsListEl.innerHTML = '';
   const friendIds = new Set(onlineFriends.map((f) => f.id));
@@ -1332,14 +1594,23 @@ function renderChat() {
   const channelKey = getActiveChatChannel();
   if (!roomMessagesMap[channelKey]) {
     roomMessagesMap[channelKey] = [
-      { sender: 'Hệ thống', text: `Kênh chat riêng tại ${visitingFriend ? visitingFriend.name : 'phòng của bạn'}.` }, ]; } const list = activeChatTab === 'global' ? globalMessages : roomMessagesMap[channelKey]; chatMessagesEl.innerHTML = ''; list.forEach((m) => { const div = document.createElement('div'); div.className = `chat-msg${m.isMe ? ' is-me' : ''}`;
+      {
+        sender: 'Hệ thống',
+        text: `Kênh chat riêng tại ${visitingFriend ? visitingFriend.name : 'phòng của bạn'}.`,
+      },
+    ];
+  }
+  const list = activeChatTab === 'global' ? globalMessages : roomMessagesMap[channelKey];
+  chatMessagesEl.innerHTML = '';
+  list.forEach((m) => {
+    const div = document.createElement('div');
+    div.className = `chat-msg${m.isMe ? ' is-me' : ''}`;
     div.innerHTML = `<div class="sender">${m.sender}</div><div>${m.text}</div>`;
     chatMessagesEl.appendChild(div);
   });
   chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 }
 
-// ===== ĐỔI GIAO DIỆN PHÒNG =====
 function renderThemesList() {
   themesListEl.innerHTML = '';
   rooms.forEach((roomObj, idx) => {
@@ -1402,7 +1673,58 @@ function renderThemesList() {
         persistState(true);
         showBanner(`Đã mở khóa ${roomObj.roomName}!`);
       } else {
-        showBanner(`Đã đổi sang ${roomObj.roomName}!`); }  previewThemeId = roomObj.id; setActiveIndex(idx); openRoomWithTheme(roomObj); renderThemesList(); });  themesListEl.appendChild(card); }); }  // ===== BƯỚC 3: VÀO PHÒNG CHƠI ===== function openRoomWithTheme(themeObj) { appStage = 'in_room'; charCarouselGroup.visible = false; friendChibi.setVisible(false); visitingFriend = null; playerState.roomLock.activeThemeId = themeObj.id; if (!playerState.roomLock.isLockedForever) { playerState.roomLock.selectedRoomId = themeObj.id; playerState.roomLock.isLockedForever = true; if (!playerState.roomLock.unlockedThemes.includes(themeObj.id)) { playerState.roomLock.unlockedThemes.push(themeObj.id); } } persistState(true);  enterRoom(); setActiveRoomWallColor(playerState.room.wallColor); setActiveRoomTileColor(playerState.room.tileColor); setActiveRoomLocked(playerState.room.isDoorLocked); itemManager.syncFromPlacedList(playerState.room.placedItems); itemManager.setEditMode(Boolean(activeEditDrawer));  chibi.setShowcaseMode(false); chibi.group.scale.set(1, 1, 1); chibi.applyPreset(getCharacterPresetById(playerState.character.presetId)); chibi.setName(playerState.character.name \vert{}\vert{} 'Bé Chibi'); chibi.setNameVisible(true); chibi.setPosition(0, 0.3, 0); chibi.setRotationY(Math.PI * 0.25); chibi.setVisible(true); sharedDecorGroup.add(chibi.group); chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE); chibi.ensureNotStuck();  syncPlacementBar();  pageLabelEl.textContent = 'PHÒNG CỦA TÔI'; roomNameEl.textContent = themeObj.roomName; roomSubtitleEl.textContent = `Đã chốt loại phòng • ${themeObj.seasonLabel}`;
+        showBanner(`Đã đổi sang ${roomObj.roomName}!`);
+      }
+
+      previewThemeId = roomObj.id;
+      setActiveIndex(idx);
+      openRoomWithTheme(roomObj);
+      renderThemesList();
+    });
+
+    themesListEl.appendChild(card);
+  });
+}
+
+function openRoomWithTheme(themeObj) {
+  appStage = 'in_room';
+  charCarouselGroup.visible = false;
+  friendChibi.setVisible(false);
+  visitingFriend = null;
+  playerState.roomLock.activeThemeId = themeObj.id;
+  if (!playerState.roomLock.isLockedForever) {
+    playerState.roomLock.selectedRoomId = themeObj.id;
+    playerState.roomLock.isLockedForever = true;
+    if (!playerState.roomLock.unlockedThemes.includes(themeObj.id)) {
+      playerState.roomLock.unlockedThemes.push(themeObj.id);
+    }
+  }
+  persistState(true);
+
+  enterRoom();
+  setActiveRoomWallColor(playerState.room.wallColor);
+  setActiveRoomTileColor(playerState.room.tileColor);
+  setActiveRoomLocked(playerState.room.isDoorLocked);
+  itemManager.syncFromPlacedList(playerState.room.placedItems);
+  itemManager.setEditMode(Boolean(activeEditDrawer));
+
+  chibi.setShowcaseMode(false);
+  chibi.group.scale.set(1, 1, 1);
+  chibi.applyPreset(getCharacterPresetById(playerState.character.presetId));
+  chibi.setName(playerState.character.name || 'Bé Chibi');
+  chibi.setNameVisible(true);
+  chibi.setPosition(0, 0.3, 0);
+  chibi.setRotationY(Math.PI * 0.25);
+  chibi.setVisible(true);
+  sharedDecorGroup.add(chibi.group);
+  chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
+  chibi.ensureNotStuck();
+
+  syncPlacementBar();
+
+  pageLabelEl.textContent = 'PHÒNG CỦA TÔI';
+  roomNameEl.textContent = themeObj.roomName;
+  roomSubtitleEl.textContent = `Đã chốt loại phòng • ${themeObj.seasonLabel}`;
 
   btnCharPrev.classList.add('is-hidden');
   btnCharNext.classList.add('is-hidden');
@@ -1446,7 +1768,243 @@ async function visitFriendRoom(friend) {
 
         latestFriend = {
           ...latestFriend,
-          name: `Nhà ${charName}`, charName, roomIndex: roomPayload.roomIndex, isLocked: roomPayload.isLocked, wallColor: roomPayload.wallColor, tileColor: roomPayload.tileColor, placedItems: roomPayload.placedItems, characterData: freshProf.character_data \vert{}\vert{} latestFriend.characterData, }; } } catch { // Dùng dữ liệu đã tải trước đó nếu mạng chậm } }  visitingFriend = latestFriend; setActiveIndex(latestFriend.roomIndex); enterRoom(); setActiveRoomWallColor(latestFriend.wallColor); setActiveRoomTileColor(latestFriend.tileColor); setActiveRoomLocked(latestFriend.isLocked); itemManager.setEditMode(false); itemManager.syncFromPlacedList(latestFriend.placedItems \vert{}\vert{} []);  const hostPreset = getCharacterPresetById(latestFriend.characterData?.presetId); friendChibi.setShowcaseMode(false); friendChibi.group.scale.set(1, 1, 1); friendChibi.applyPreset(hostPreset); friendChibi.setName(latestFriend.charName \vert{}\vert{} 'Chủ nhà'); friendChibi.setNameVisible(true); friendChibi.setPosition(-0.45, -0.35, 0); friendChibi.setRotationY(Math.PI * 0.25); friendChibi.setVisible(true); sharedDecorGroup.add(friendChibi.group); friendChibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE); friendChibi.ensureNotStuck();  chibi.setShowcaseMode(false); chibi.group.scale.set(1, 1, 1); chibi.setNameVisible(true); sharedDecorGroup.add(chibi.group); chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE); chibi.setVisible(true); if (latestFriend.isLocked) { chibi.setPosition(ROOM_SIZE / 2 - GRID_CONFIG.cellSize, ROOM_SIZE / 2 + 0.35, -0.14); } else { chibi.setPosition(ROOM_SIZE / 2 - GRID_CONFIG.cellSize, ROOM_SIZE / 2 - 0.8, 0); }  syncPlacementBar();  pageLabelEl.textContent = 'THĂM NHÀ BẠN'; roomNameEl.textContent = latestFriend.name; roomSubtitleEl.textContent = latestFriend.isLocked ? '🔒 Cửa đang khép kín' : '🔓 Cửa đang mở đón khách';  btnOpenThemes.classList.add('is-hidden'); btnToggleLock.classList.add('is-hidden'); btnOpenShop.classList.add('is-hidden'); btnOpenWardrobe.classList.add('is-hidden'); btnGoHome.classList.remove('is-hidden');  if (latestFriend.isLocked) { visitBannerEl.textContent = '🔒 Bạn bè đang khóa cửa — bạn chỉ có thể đứng chờ ở bậc thang!'; visitBannerEl.style.background = 'rgba(255, 240, 242, 0.96)'; visitBannerEl.style.color = '#b91c1c'; visitBannerEl.classList.remove('is-hidden'); } else { visitBannerEl.classList.add('is-hidden'); } }  // ===== CHẠM SÀN ĐỂ NHÂN VẬT CHIBI CHẠY & TỰ NÉ NỘI THẤT ===== const walkRaycaster = new THREE.Raycaster(); const walkPointer = new THREE.Vector2(); const walkFloorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); let downPos = { x: 0, y: 0 };  renderer.domElement.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });  renderer.domElement.addEventListener('pointerup', (e) => { if (e.target !== renderer.domElement) return; if (appStage !== 'in_room') return; if (activeEditDrawer \vert{}\vert{} itemManager.isPlacing()) return;  const movedDist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y); if (movedDist > 10) return;  if (visitingFriend && visitingFriend.isLocked) { showBanner('🔒 Nhà bạn đang khóa cửa, không thể đi vào bên trong!', true); return; }  const rect = renderer.domElement.getBoundingClientRect(); walkPointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1; walkPointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1; walkRaycaster.setFromCamera(walkPointer, camera);  const hit = new THREE.Vector3(); if (walkRaycaster.ray.intersectPlane(walkFloorPlane, hit)) { const limit = ROOM_SIZE / 2 - 0.35; if (Math.abs(hit.x) <= ROOM_SIZE / 2 + 0.2 && Math.abs(hit.z) <= ROOM_SIZE / 2 + 0.2) { const tx = THREE.MathUtils.clamp(hit.x, -limit, limit); const tz = THREE.MathUtils.clamp(hit.z, -limit, limit); chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE); chibi.moveToWithPath(tx, tz); } } });  // ===== GẮN SỰ KIỆN ĐĂNG NHẬP / ĐĂNG KÝ ===== authTabLoginBtn.addEventListener('click', () => setAuthTab('login')); authTabRegisterBtn.addEventListener('click', () => setAuthTab('register'));  regPasswordEl.addEventListener('input', () => { updatePasswordRuleHints(regPasswordEl.value); });  document.querySelectorAll('[data-toggle-pw]').forEach((btn) => { btn.addEventListener('click', () => { const targetInput = document.getElementById(btn.dataset.togglePw); if (!targetInput) return; targetInput.type = targetInput.type === 'password' ? 'text' : 'password'; }); });  authLoginFormEl.addEventListener('submit', async (e) => { e.preventDefault(); if (isSubmittingAuth) return; isSubmittingAuth = true; showAuthError(''); try { const res = await loginLocalAccount({ username: loginUsernameEl.value, password: loginPasswordEl.value, }); if (!res.ok) { showAuthError(res.error); return; } loginPasswordEl.value = ''; await handleAuthenticatedSession(res.session, false); } finally { isSubmittingAuth = false; } });  authRegisterFormEl.addEventListener('submit', async (e) => { e.preventDefault(); if (isSubmittingAuth) return; isSubmittingAuth = true; showAuthError(''); try { const res = await registerLocalAccount({ username: regUsernameEl.value, password: regPasswordEl.value, confirmPassword: regConfirmEl.value, }); if (!res.ok) { showAuthError(res.error); return; } regUsernameEl.value = ''; regPasswordEl.value = ''; regConfirmEl.value = ''; updatePasswordRuleHints(''); await handleAuthenticatedSession(res.session, true); } finally { isSubmittingAuth = false; } });  btnGoogleAuth.addEventListener('click', openGoogleModal); btnCloseGoogleModal.addEventListener('click', () => { googleModalEl.classList.add('is-hidden'); });  googleEmailFormEl.addEventListener('submit', async (e) => { e.preventDefault(); if (isSubmittingAuth) return; isSubmittingAuth = true; try { const res = await loginOrRegisterGoogle({ email: googleEmailInputEl.value }); if (!res.ok) { showAuthError(res.error); googleModalEl.classList.add('is-hidden'); return; } await handleAuthenticatedSession(res.session, res.isNew); } finally { isSubmittingAuth = false; } });  btnLogout.addEventListener('click', async () => { if (realtimeChannel) { supabase.removeChannel(realtimeChannel); realtimeChannel = null; } if (subscribeRealtimeSocial._pollTimer) { clearInterval(subscribeRealtimeSocial._pollTimer); subscribeRealtimeSocial._pollTimer = null; } resetLocalChatBuffers(); await logoutSession(); currentSession = null; resolvedAuthUid = null; openAuthScreen(); });  // ===== GẮN SỰ KIỆN BƯỚC 1: BỤC TRÒN + HÀNG NHÂN VẬT CHỜ ===== btnCharPrev.addEventListener('click', () => { draftPresetIndex -= 1; syncCharacterStageUI(); });  btnCharNext.addEventListener('click', () => { draftPresetIndex += 1; syncCharacterStageUI(); });  btnGenderMale.addEventListener('click', () => { draftGender = 'male'; draftPresetIndex = 0; applyCarouselGenderPresets(true); syncCharacterStageUI(); });  btnGenderFemale.addEventListener('click', () => { draftGender = 'female'; draftPresetIndex = 0; applyCarouselGenderPresets(true); syncCharacterStageUI(); });  charNameInputEl.addEventListener('input', () => { draftCharName = charNameInputEl.value.slice(0, 12); charNameInputEl.value = draftCharName; charNameCountEl.textContent = `${draftCharName.length}/12`;
+          name: `Nhà ${charName}`,
+          charName,
+          roomIndex: roomPayload.roomIndex,
+          isLocked: roomPayload.isLocked,
+          wallColor: roomPayload.wallColor,
+          tileColor: roomPayload.tileColor,
+          placedItems: roomPayload.placedItems,
+          characterData: freshProf.character_data || latestFriend.characterData,
+        };
+      }
+    } catch {
+      // Dùng dữ liệu đã tải trước đó nếu mạng chậm
+    }
+  }
+
+  visitingFriend = latestFriend;
+  setActiveIndex(latestFriend.roomIndex);
+  enterRoom();
+  setActiveRoomWallColor(latestFriend.wallColor);
+  setActiveRoomTileColor(latestFriend.tileColor);
+  setActiveRoomLocked(latestFriend.isLocked);
+  itemManager.setEditMode(false);
+  itemManager.syncFromPlacedList(latestFriend.placedItems || []);
+
+  const hostPreset = getCharacterPresetById(latestFriend.characterData?.presetId);
+  friendChibi.setShowcaseMode(false);
+  friendChibi.group.scale.set(1, 1, 1);
+  friendChibi.applyPreset(hostPreset);
+  friendChibi.setName(latestFriend.charName || 'Chủ nhà');
+  friendChibi.setNameVisible(true);
+  friendChibi.setPosition(-0.45, -0.35, 0);
+  friendChibi.setRotationY(Math.PI * 0.25);
+  friendChibi.setVisible(true);
+  sharedDecorGroup.add(friendChibi.group);
+  friendChibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
+  friendChibi.ensureNotStuck();
+
+  chibi.setShowcaseMode(false);
+  chibi.group.scale.set(1, 1, 1);
+  chibi.setNameVisible(true);
+  sharedDecorGroup.add(chibi.group);
+  chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
+  chibi.setVisible(true);
+  if (latestFriend.isLocked) {
+    chibi.setPosition(ROOM_SIZE / 2 - GRID_CONFIG.cellSize, ROOM_SIZE / 2 + 0.35, -0.14);
+  } else {
+    chibi.setPosition(ROOM_SIZE / 2 - GRID_CONFIG.cellSize, ROOM_SIZE / 2 - 0.8, 0);
+  }
+
+  syncPlacementBar();
+
+  pageLabelEl.textContent = 'THĂM NHÀ BẠN';
+  roomNameEl.textContent = latestFriend.name;
+  roomSubtitleEl.textContent = latestFriend.isLocked ? '🔒 Cửa đang khép kín' : '🔓 Cửa đang mở đón khách';
+
+  btnOpenThemes.classList.add('is-hidden');
+  btnToggleLock.classList.add('is-hidden');
+  btnOpenShop.classList.add('is-hidden');
+  btnOpenWardrobe.classList.add('is-hidden');
+  btnGoHome.classList.remove('is-hidden');
+
+  if (latestFriend.isLocked) {
+    visitBannerEl.textContent = '🔒 Bạn bè đang khóa cửa — bạn chỉ có thể đứng chờ ở bậc thang!';
+    visitBannerEl.style.background = 'rgba(255, 240, 242, 0.96)';
+    visitBannerEl.style.color = '#b91c1c';
+    visitBannerEl.classList.remove('is-hidden');
+  } else {
+    visitBannerEl.classList.add('is-hidden');
+  }
+}
+
+const walkRaycaster = new THREE.Raycaster();
+const walkPointer = new THREE.Vector2();
+const walkFloorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+let downPos = { x: 0, y: 0 };
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downPos = { x: e.clientX, y: e.clientY };
+});
+
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (e.target !== renderer.domElement) return;
+  if (appStage !== 'in_room') return;
+  if (activeEditDrawer || itemManager.isPlacing()) return;
+
+  const movedDist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+  if (movedDist > 10) return;
+
+  if (visitingFriend && visitingFriend.isLocked) {
+    showBanner('🔒 Nhà bạn đang khóa cửa, không thể đi vào bên trong!', true);
+    return;
+  }
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  walkPointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  walkPointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  walkRaycaster.setFromCamera(walkPointer, camera);
+
+  const hit = new THREE.Vector3();
+  if (walkRaycaster.ray.intersectPlane(walkFloorPlane, hit)) {
+    const limit = ROOM_SIZE / 2 - 0.35;
+    if (Math.abs(hit.x) <= ROOM_SIZE / 2 + 0.2 && Math.abs(hit.z) <= ROOM_SIZE / 2 + 0.2) {
+      const tx = THREE.MathUtils.clamp(hit.x, -limit, limit);
+      const tz = THREE.MathUtils.clamp(hit.z, -limit, limit);
+      chibi.setObstacles(itemManager.getFloorObstacles(), ROOM_SIZE);
+      chibi.moveToWithPath(tx, tz);
+    }
+  }
+});
+
+authTabLoginBtn.addEventListener('click', () => setAuthTab('login'));
+authTabRegisterBtn.addEventListener('click', () => setAuthTab('register'));
+
+regPasswordEl.addEventListener('input', () => {
+  updatePasswordRuleHints(regPasswordEl.value);
+});
+
+document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const targetInput = document.getElementById(btn.dataset.togglePw);
+    if (!targetInput) return;
+    targetInput.type = targetInput.type === 'password' ? 'text' : 'password';
+  });
+});
+
+authLoginFormEl.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (isSubmittingAuth) return;
+  isSubmittingAuth = true;
+  showAuthError('');
+  try {
+    const res = await loginLocalAccount({
+      username: loginUsernameEl.value,
+      password: loginPasswordEl.value,
+    });
+    if (!res.ok) {
+      showAuthError(res.error);
+      return;
+    }
+    loginPasswordEl.value = '';
+    await handleAuthenticatedSession(res.session, false);
+  } finally {
+    isSubmittingAuth = false;
+  }
+});
+
+authRegisterFormEl.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (isSubmittingAuth) return;
+  isSubmittingAuth = true;
+  showAuthError('');
+  try {
+    const res = await registerLocalAccount({
+      username: regUsernameEl.value,
+      password: regPasswordEl.value,
+      confirmPassword: regConfirmEl.value,
+    });
+    if (!res.ok) {
+      showAuthError(res.error);
+      return;
+    }
+    regUsernameEl.value = '';
+    regPasswordEl.value = '';
+    regConfirmEl.value = '';
+    updatePasswordRuleHints('');
+    await handleAuthenticatedSession(res.session, true);
+  } finally {
+    isSubmittingAuth = false;
+  }
+});
+
+btnGoogleAuth.addEventListener('click', openGoogleModal);
+btnCloseGoogleModal.addEventListener('click', () => {
+  googleModalEl.classList.add('is-hidden');
+});
+
+googleEmailFormEl.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (isSubmittingAuth) return;
+  isSubmittingAuth = true;
+  try {
+    const res = await loginOrRegisterGoogle({ email: googleEmailInputEl.value });
+    if (!res.ok) {
+      showAuthError(res.error);
+      googleModalEl.classList.add('is-hidden');
+      return;
+    }
+    await handleAuthenticatedSession(res.session, res.isNew);
+  } finally {
+    isSubmittingAuth = false;
+  }
+});
+
+btnLogout.addEventListener('click', async () => {
+  if (realtimeChannel) {
+    supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+  if (subscribeRealtimeSocial._pollTimer) {
+    clearInterval(subscribeRealtimeSocial._pollTimer);
+    subscribeRealtimeSocial._pollTimer = null;
+  }
+  resetLocalChatBuffers();
+  await logoutSession();
+  currentSession = null;
+  resolvedAuthUid = null;
+  openAuthScreen();
+});
+
+btnCharPrev.addEventListener('click', () => {
+  draftPresetIndex -= 1;
+  syncCharacterStageUI();
+});
+
+btnCharNext.addEventListener('click', () => {
+  draftPresetIndex += 1;
+  syncCharacterStageUI();
+});
+
+btnGenderMale.addEventListener('click', () => {
+  draftGender = 'male';
+  draftPresetIndex = 0;
+  applyCarouselGenderPresets(true);
+  syncCharacterStageUI();
+});
+
+btnGenderFemale.addEventListener('click', () => {
+  draftGender = 'female';
+  draftPresetIndex = 0;
+  applyCarouselGenderPresets(true);
+  syncCharacterStageUI();
+});
+
+charNameInputEl.addEventListener('input', () => {
+  draftCharName = charNameInputEl.value.slice(0, 12);
+  charNameInputEl.value = draftCharName;
+  charNameCountEl.textContent = `${draftCharName.length}/12`;
   charCarouselPool.forEach((c) => c.setName(draftCharName || 'Bé Chibi'));
 });
 
@@ -1455,7 +2013,21 @@ btnRandomName.addEventListener('click', () => {
   const pick = pool[Math.floor(Math.random() * pool.length)];
   draftCharName = pick.slice(0, 12);
   charNameInputEl.value = draftCharName;
-  charNameCountEl.textContent = `${draftCharName.length}/12`; charCarouselPool.forEach((c) => c.setName(draftCharName)); });  btnConfirmCharacter.addEventListener('click', async () => { const finalName = draftCharName.trim(); if (!finalName) { showBanner('Vui lòng đặt tên nhân vật (1 - 12 ký tự) trước khi chọn phòng!', true); charNameInputEl.focus(); return; }  const taken = await isCharacterNameTaken(finalName, getMyAuthUid()); if (taken) { showBanner(`Tên nhân vật "${finalName}" đã có người sử dụng, vui lòng chọn tên khác!`, true);
+  charNameCountEl.textContent = `${draftCharName.length}/12`;
+  charCarouselPool.forEach((c) => c.setName(draftCharName));
+});
+
+btnConfirmCharacter.addEventListener('click', async () => {
+  const finalName = draftCharName.trim();
+  if (!finalName) {
+    showBanner('Vui lòng đặt tên nhân vật (1 - 12 ký tự) trước khi chọn phòng!', true);
+    charNameInputEl.focus();
+    return;
+  }
+
+  const taken = await isCharacterNameTaken(finalName, getMyAuthUid());
+  if (taken) {
+    showBanner(`Tên nhân vật "${finalName}" đã có người sử dụng, vui lòng chọn tên khác!`, true);
     charNameInputEl.focus();
     return;
   }
@@ -1474,9 +2046,14 @@ btnRandomName.addEventListener('click', () => {
   openRoomSelectionStep();
 });
 
-// ===== GẮN SỰ KIỆN BƯỚC 2: CHỌN PHÒNG =====
-btnPrev.addEventListener('click', () => { prevRoom(); syncSelectUI(); });
-btnNext.addEventListener('click', () => { nextRoom(); syncSelectUI(); });
+btnPrev.addEventListener('click', () => {
+  prevRoom();
+  syncSelectUI();
+});
+btnNext.addEventListener('click', () => {
+  nextRoom();
+  syncSelectUI();
+});
 
 btnBackToChar.addEventListener('click', () => {
   openCharacterCreationStep();
@@ -1488,7 +2065,6 @@ btnEnterRoom.addEventListener('click', () => {
   showBanner(`Chào mừng ${playerState.character.name} đến với ${chosenRoom.roomName}!`);
 });
 
-// ===== GẮN SỰ KIỆN BƯỚC 3: ĐẶT ĐỒ & CÔNG CỤ TRONG PHÒNG =====
 btnItemRotate.addEventListener('click', () => itemManager.rotateActive());
 btnItemConfirm.addEventListener('click', () => {
   if (itemManager.isPreviewPlacement()) {
@@ -1611,11 +2187,23 @@ btnFriendsScroll.addEventListener('click', () => {
   friendsListEl.scrollBy({ top: 180, behavior: 'smooth' });
 });
 
-shopPrevPageBtn.addEventListener('click', () => { shopPage -= 1; renderShopPage(); });
-shopNextPageBtn.addEventListener('click', () => { shopPage += 1; renderShopPage(); });
+shopPrevPageBtn.addEventListener('click', () => {
+  shopPage -= 1;
+  renderShopPage();
+});
+shopNextPageBtn.addEventListener('click', () => {
+  shopPage += 1;
+  renderShopPage();
+});
 
-wardrobePrevPageBtn.addEventListener('click', () => { wardrobePage -= 1; renderWardrobePage(); });
-wardrobeNextPageBtn.addEventListener('click', () => { wardrobePage += 1; renderWardrobePage(); });
+wardrobePrevPageBtn.addEventListener('click', () => {
+  wardrobePage -= 1;
+  renderWardrobePage();
+});
+wardrobeNextPageBtn.addEventListener('click', () => {
+  wardrobePage += 1;
+  renderWardrobePage();
+});
 
 document.querySelectorAll('[data-chat-tab]').forEach((btn) => {
   btn.addEventListener('click', async () => {
@@ -1648,9 +2236,10 @@ chatFormEl.addEventListener('submit', async (e) => {
 
     if (!error && data) {
       const msg = { id: data.id, sender: data.sender_name, text: data.content, isMe: true };
-      const targetArr = activeChatTab === 'global'
-        ? globalMessages
-        : (roomMessagesMap[channelKey] = roomMessagesMap[channelKey] || []);
+      const targetArr =
+        activeChatTab === 'global'
+          ? globalMessages
+          : (roomMessagesMap[channelKey] = roomMessagesMap[channelKey] || []);
       if (!targetArr.some((m) => m.id === msg.id)) {
         targetArr.push(msg);
       }
@@ -1698,7 +2287,6 @@ onRemoteShopUpdated(() => {
   }
 });
 
-// ===== KHỞI ĐỘNG ỨNG DỤNG =====
 fetchRemoteShopCatalog().catch(() => {});
 
 const existingSession = getCurrentSession();

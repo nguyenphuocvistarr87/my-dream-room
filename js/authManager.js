@@ -30,7 +30,6 @@ function toAuthEmail(identifier = '') {
   return `${slug}@mydreamroom.local`;
 }
 
-// Kiểm tra quy định mật khẩu: ít nhất 1 chữ HOA, 1 chữ thường, 1 chữ số và >= 6 ký tự
 export function validatePassword(password = '') {
   const hasUpper = /[A-Z]/.test(password);
   const hasLower = /[a-z]/.test(password);
@@ -80,7 +79,13 @@ export async function logoutSession() {
   }
 }
 
-async function syncSupabaseAuthAndProfile({ email, password, username, provider = 'local', isRegister = false }) {
+async function syncSupabaseAuthAndProfile({
+  email,
+  password,
+  username,
+  provider = 'local',
+  isRegister = false,
+}) {
   if (!email || !password) {
     return { ok: false, error: 'Thiếu thông tin tài khoản hoặc mật khẩu!' };
   }
@@ -100,23 +105,51 @@ async function syncSupabaseAuthAndProfile({ email, password, username, provider 
       });
       if (authRes.error) {
         if (/already registered/i.test(authRes.error.message)) {
-          return { ok: false, error: 'Tên tài khoản này đã có người đăng ký, vui lòng chọn tên khác!' };
+          return {
+            ok: false,
+            error: 'Tên tài khoản này đã có người đăng ký, vui lòng chọn tên khác!',
+          };
         }
         return { ok: false, error: `Lỗi đăng ký máy chủ: ${authRes.error.message}` };
+      }
+
+      if (!authRes?.data?.session) {
+        const signInAfter = await supabase.auth.signInWithPassword({ email, password });
+        if (!signInAfter.error && signInAfter?.data?.user) {
+          authRes = signInAfter;
+        }
       }
     } else {
       authRes = await supabase.auth.signInWithPassword({ email, password });
       if (authRes.error) {
-        return { ok: false, error: 'Sai tên tài khoản hoặc mật khẩu (hoặc tài khoản chưa được đăng ký)!' };
+        if (/email not confirmed/i.test(authRes.error.message)) {
+          return {
+            ok: false,
+            error: 'Tài khoản chưa xác nhận email! Hãy tắt "Confirm email" trong Authentication → Providers → Email trên Supabase.',
+          };
+        }
+        return {
+          ok: false,
+          error: 'Sai tên tài khoản hoặc mật khẩu (hoặc tài khoản chưa được đăng ký)!',
+        };
       }
     }
 
     const user = authRes?.data?.user;
     if (!user) {
-      return { ok: false, error: 'Không nhận được phiên đăng nhập từ máy chủ!' };
+      return {
+        ok: false,
+        error: 'Đăng ký xong nhưng chưa có phiên đăng nhập. Hãy tắt "Confirm email" trên Supabase rồi thử lại!',
+      };
     }
 
-    let profile = await getCurrentProfile();
+    let profile = null;
+    try {
+      profile = await getCurrentProfile();
+    } catch {
+      profile = null;
+    }
+
     if (!profile) {
       const { data: created } = await supabase
         .from('profiles')
@@ -140,7 +173,10 @@ async function syncSupabaseAuthAndProfile({ email, password, username, provider 
 
     return { ok: true, user, profile };
   } catch (err) {
-    return { ok: false, error: `Lỗi kết nối máy chủ: ${err?.message || 'Vui lòng thử lại!'}` };
+    return {
+      ok: false,
+      error: `Lỗi kết nối máy chủ: ${err?.message || 'Vui lòng thử lại!'}`,
+    };
   }
 }
 
@@ -153,7 +189,6 @@ export function getCachedCloudProfile() {
   }
 }
 
-// Đăng ký bằng Tài khoản thường (bắt buộc lưu lên Supabase)
 export async function registerLocalAccount({ username, password, confirmPassword }) {
   const cleanUser = (username || '').trim();
   if (cleanUser.length < 3 || cleanUser.length > 20) {
@@ -209,7 +244,6 @@ export async function registerLocalAccount({ username, password, confirmPassword
   return { ok: true, isNew: true, session, cloudProfile: cloud.profile || null };
 }
 
-// Đăng nhập bằng Tài khoản thường (xác thực trực tiếp trên Supabase)
 export async function loginLocalAccount({ username, password }) {
   const cleanUser = (username || '').trim();
   if (!cleanUser || !password) {
@@ -251,12 +285,10 @@ export async function loginLocalAccount({ username, password }) {
   return { ok: true, isNew: false, session, cloudProfile: cloud.profile || null };
 }
 
-// Lấy danh sách tài khoản Google đã từng dùng để chọn nhanh
 export function getSavedGoogleAccounts() {
   return readAccounts().filter((a) => a.provider === 'google');
 }
 
-// Đăng ký / Đăng nhập bằng Google
 export async function loginOrRegisterGoogle({ email, displayName, password = '' }) {
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {

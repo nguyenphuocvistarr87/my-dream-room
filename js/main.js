@@ -160,15 +160,24 @@ const btnItemCancel = document.getElementById('btn-item-cancel');
 
 // Phiên đăng nhập & dữ liệu người chơi theo từng tài khoản
 let currentSession = null;
+let resolvedAuthUid = null;
 let playerState = loadPlayerState(rooms[0]?.id || 'spring', null);
 let authMode = 'login';
 let isSubmittingAuth = false;
 
+function resetFriendSearchState() {
+  searchFriendResults = [];
+  if (friendSearchInputEl) {
+    friendSearchInputEl.value = '';
+  }
+}
+
 function persistState(syncCloud = true) {
   if (!currentSession) return;
-  savePlayerState(playerState, currentSession.accountId);
+  const uid = getMyAuthUid() || currentSession.accountId;
+  savePlayerState(playerState, uid);
   if (syncCloud) {
-    savePlayerStateCloud(playerState, currentSession.accountId).catch(() => {});
+    savePlayerStateCloud(playerState, uid).catch(() => {});
   }
 }
 
@@ -216,8 +225,20 @@ let pendingOutgoingIds = new Set();
 let searchFriendResults = [];
 let realtimeChannel = null;
 
+async function resolveSupabaseAuthUid(session) {
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.user?.id) {
+      return data.session.user.id;
+    }
+  } catch {
+    // Bỏ qua nếu chưa có session auth
+  }
+  return session?.supabaseUserId || session?.user?.id || session?.accountId || null;
+}
+
 function getMyAuthUid() {
-  return currentSession?.supabaseUserId || currentSession?.accountId || null;
+  return resolvedAuthUid || currentSession?.supabaseUserId || currentSession?.user?.id || currentSession?.accountId || null;
 }
 
 function getActiveChatChannel() {
@@ -444,7 +465,7 @@ async function loadChatHistoryFromCloud(channel) {
       id: row.id,
       sender: row.sender_name || 'Người chơi',
       text: row.content || '',
-      isMe: Boolean(myUid && row.sender_id === myUid),
+      isMe: Boolean(myUid && row.sender_id && row.sender_id === myUid),
     }));
 
     if (channel === 'global') {
@@ -477,7 +498,7 @@ function subscribeRealtimeSocial() {
           id: row.id,
           sender: row.sender_name || 'Người chơi',
           text: row.content || '',
-          isMe: row.sender_id === myUid,
+          isMe: Boolean(row.sender_id && row.sender_id === myUid),
         };
         if (row.channel === 'global') {
           if (!globalMessages.some((m) => m.id === msg.id)) {
@@ -498,6 +519,10 @@ function subscribeRealtimeSocial() {
       'postgres_changes',
       { event: '*', schema: 'public', table: 'friendships' },
       async (payload) => {
+        const row = payload?.new || payload?.old;
+        if (row && row.requester_id !== myUid && row.addressee_id !== myUid) {
+          return;
+        }
         const prevIncomingIds = new Set(pendingIncomingRequests.map((x) => x.friendshipId));
         await loadFriendsDataFromCloud();
 
@@ -814,6 +839,11 @@ function updatePasswordRuleHints(pw) {
 function openAuthScreen() {
   appStage = 'auth';
   closeAllDrawers();
+  resetFriendSearchState();
+  onlineFriends = [];
+  pendingIncomingRequests = [];
+  pendingOutgoingIds = new Set();
+
   charCarouselGroup.visible = false;
   chibi.setVisible(false);
   itemManager.syncFromPlacedList([]);
@@ -845,8 +875,12 @@ function openAuthScreen() {
 
 async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
   currentSession = session;
+  resolvedAuthUid = await resolveSupabaseAuthUid(session);
+  const uid = getMyAuthUid() || session.accountId;
+  resetFriendSearchState();
+
   const fallbackRoomId = rooms[0]?.id || 'spring';
-  playerState = await hydratePlayerStateFromCloud(fallbackRoomId, session.accountId);
+  playerState = await hydratePlayerStateFromCloud(fallbackRoomId, uid);
 
   draftGender = playerState.character.gender || 'female';
   draftCharName = playerState.character.name || '';
@@ -861,6 +895,7 @@ async function handleAuthenticatedSession(session, isNewlyRegistered = false) {
 
   syncWalletUI(false);
   await loadFriendsDataFromCloud();
+  await loadChatHistoryFromCloud('global');
   subscribeRealtimeSocial();
 
   if (playerState.character.isCreated && playerState.roomLock.isLockedForever) {
@@ -1765,6 +1800,7 @@ btnLogout.addEventListener('click', async () => {
   }
   await logoutSession();
   currentSession = null;
+  resolvedAuthUid = null;
   openAuthScreen();
 });
 
@@ -1939,6 +1975,7 @@ btnOpenFriends.addEventListener('click', async () => {
   const opening = friendsDrawerEl.classList.contains('is-hidden');
   closeAllDrawers();
   if (opening) {
+    resetFriendSearchState();
     await loadFriendsDataFromCloud();
     renderFriendsList();
     friendsDrawerEl.classList.remove('is-hidden');
@@ -2047,7 +2084,8 @@ btnOpenThemes.addEventListener('click', () => {
 
 btnResetAccount.addEventListener('click', async () => {
   if (!currentSession) return;
-  resetPlayerState(currentSession.accountId);
+  const uid = getMyAuthUid() || currentSession.accountId;
+  resetPlayerState(uid);
   await handleAuthenticatedSession(currentSession, false);
 });
 
